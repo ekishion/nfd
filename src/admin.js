@@ -2,7 +2,7 @@
 // src/admin.js - Admin Commands, Callback Query Router & Guest Management
 // ==============================================================================
 
-import { getAdminUid, getCommandWarningCooldownMs, asArray } from './config.js';
+import { getAdminUid, getCommandWarningCooldownMs, getTimezone, asArray } from './config.js';
 import { invalidateMemoryCache } from './memory-cache.js';
 import {
   kvGetJson,
@@ -21,6 +21,8 @@ import {
   deleteQuickReply,
   listQuickReplies,
   updateRuntimeConfig,
+  cleanKvData,
+  KV_TYPE_NAMES,
 } from './cache.js';
 import {
   sendMarkdown,
@@ -38,6 +40,7 @@ import {
   guestProfileKeyboard,
   revokeReplyKeyboard,
   resolveTargetGuestId,
+  getStatDateKey,
   utcDateKey,
 } from './format.js';
 import { isUserBlocked, setUserBlocked, getKeywordRules } from './moderation.js';
@@ -107,6 +110,7 @@ export async function handleAdminMessage(message, command) {
   if (command === '/back') return handleBackMode(chatId, extra);
   if (command === '/user') return handleUserProfile(message);
   if (command === '/tag') return handleTagGuest(message);
+  if (command === '/clearkv' || command === '/cleankv') return handleCleanKv(message);
 
   const guestChatId = await getMappedGuestId(message);
   if (!guestChatId) {
@@ -525,6 +529,63 @@ export async function handleTagGuest(message) {
   return sendMarkdown(chatId, escapeMarkdown(`已为 UID:${targetId} 设置备注标签「${tagValue}」喵！`), extra);
 }
 
+export async function handleCleanKv(message) {
+  const { chatId, extra } = getReplyContext(message);
+  if (!chatId) return;
+
+  const rawArgs = getCommandArgs(message).trim().toLowerCase();
+  const validTypes = ['cache', 'stats', 'profiles', 'maps', 'topics', 'blocklist', 'all'];
+
+  if (!rawArgs) {
+    const lines = [
+      '*远程 KV 数据清理工具*',
+      '请选择要清理的类型，或输入 `/clearkv <类型>`：',
+      '• `/clearkv cache` \\- 清理冷却时间、频控与临时防刷缓存',
+      '• `/clearkv stats` \\- 清理历史与今日运行统计',
+      '• `/clearkv profiles` \\- 清理客人建档资料与备注标签',
+      '• `/clearkv maps` \\- 清理消息映射历史',
+      '• `/clearkv all confirm` \\- ⚠️ 清空全部 KV 数据（需附带 confirm）',
+      '',
+      '_也可直接点击下方按钮进行清理：_',
+    ];
+    const keyboard = {
+      inline_keyboard: [
+        [
+          { text: '清理临时缓存', callback_data: 'setting:clean:cache' },
+          { text: '清理运行统计', callback_data: 'setting:clean:stats' },
+        ],
+        [
+          { text: '清理访客画像', callback_data: 'setting:clean:profiles' },
+          { text: '清理消息映射', callback_data: 'setting:clean:maps' },
+        ],
+        [
+          { text: '⚠️ 清空全部 KV', callback_data: 'setting:clean:all_confirm' },
+        ],
+      ],
+    };
+    return sendMarkdown(chatId, lines.join('\n'), { ...extra, reply_markup: keyboard });
+  }
+
+  const [type, confirm] = rawArgs.split(/\s+/);
+  if (!validTypes.includes(type)) {
+    return sendMarkdown(chatId, '无效的清理类型喵。可用类型：`cache`、`stats`、`profiles`、`maps`、`all`。', extra);
+  }
+
+  if (type === 'all' && confirm !== 'confirm') {
+    return sendMarkdown(chatId, '⚠️ 清空全部 KV 数据不可逆！请使用 `/clearkv all confirm` 确认执行喵。', extra);
+  }
+
+  const result = await cleanKvData(type);
+  if (!result.ok) {
+    const msg = result.error === 'no-kv' ? '未检测到远程 KV 数据库绑定（nfd），无需清理喵。' : '清理失败喵。';
+    return sendMarkdown(chatId, msg, extra);
+  }
+
+  const name = KV_TYPE_NAMES[type] || type;
+  const replyText = result.count > 0 ? `已成功清理 ${result.count} 条${name}喵！` : `当前没有需要清理的${name}喵。`;
+  return sendMarkdown(chatId, escapeMarkdown(replyText), extra);
+}
+
 export async function sendAdminHelp(chatId, extra = {}, prefix = '') {
   const lines = [
     prefix ? `*${escapeMarkdown(prefix)}*\n` : '',
@@ -532,6 +593,7 @@ export async function sendAdminHelp(chatId, extra = {}, prefix = '') {
     '• 直接回复转达的留言即可回信给对应客人',
     '• 发送 `/panel` 或 `/config` 可打开交互式控制面板',
     '• 发送 `/stats` 可查看今日统计与各项拦截指标',
+    '• 发送 `/clearkv [类型]` 可清理远程 KV 数据库记录',
     '• 发送 `/user` 或 `/user UID` 可查看客人画像与违规记录',
     '• 发送 `/tag 备注` 或 `/tag UID 备注` 可为客户设置身份标签',
     '• 发送 `/quick 标签`（或 `/q`）可一键调用快捷短语回复',
@@ -550,7 +612,7 @@ export async function sendAdminHelp(chatId, extra = {}, prefix = '') {
 }
 
 export async function sendStats(chatId, extra = {}) {
-  const dateKey = utcDateKey();
+  const dateKey = getStatDateKey(new Date(), getTimezone());
 
   const [
     guestMessages,
@@ -575,7 +637,7 @@ export async function sendStats(chatId, extra = {}) {
   ]);
 
   const lines = [
-    `*人偶今日运行统计* \\(${escapeMarkdown(dateKey)} UTC\\)`,
+    `*人偶今日运行统计* \\(${escapeMarkdown(dateKey)}\\)`,
     mdLine('收到客人留言', guestMessages),
     mdLine('管理人已回信', adminReplies),
     mdLine('静音名单拦截', blockedUsers),

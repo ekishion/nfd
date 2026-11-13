@@ -38,6 +38,10 @@ export function invalidateMemoryCache(key) {
   memoryCache.delete(key);
 }
 
+export function clearMemoryCache() {
+  memoryCache.clear();
+}
+
 // Webhook update_id 去重（近似 LRU：Set 按插入序淘汰最旧条目）
 export function isDuplicateUpdate(updateId) {
   if (!updateId) return false;

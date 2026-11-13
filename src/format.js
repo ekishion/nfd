@@ -6,9 +6,18 @@
 // 关键词规则长度上限，防超长/回溯失控的正则拖垮 CPU
 export const MAX_KEYWORD_RULE_LENGTH = 200;
 
+// 统计按日分片共用的日期 key（支持按指定时区生成，默认 Asia/Shanghai，时区异常回退为 UTC）
+export function getStatDateKey(now = new Date(), timeZone = 'Asia/Shanghai') {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone }).format(now);
+  } catch {
+    return utcDateKey(now);
+  }
+}
+
 // 统计按日分片共用的 UTC 日期 key（如 2026-11-04）
 export function utcDateKey(now = new Date()) {
-  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(now.getUTCDate()).padStart(2, '0')}`;
+  return now.toISOString().slice(0, 10);
 }
 
 export function escapeMarkdown(value = '') {

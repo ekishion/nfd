@@ -11,13 +11,12 @@ import {
   getAlertChatId,
   getAlertThreadId,
   getEnableForumTopics,
+  getTimezone,
   asArray,
 } from './config.js';
-import { getMemoryCache, setMemoryCache, invalidateMemoryCache } from './memory-cache.js';
-import { utcDateKey } from './format.js';
+import { getMemoryCache, setMemoryCache, invalidateMemoryCache, clearMemoryCache } from './memory-cache.js';
+import { getStatDateKey, utcDateKey } from './format.js';
 import { sendPlainText, requestTelegram } from './telegram.js';
-
-const pendingStats = new Map();
 
 export function getKv() {
   return typeof nfd !== 'undefined' ? nfd : null;
@@ -138,26 +137,72 @@ export async function updateRuntimeConfig(patch) {
   return getRuntimeConfig();
 }
 
-// 统计按 UTC 日期分 key（48h 过期自动回收），/stats 与面板展示真正的「今日」数据
-export async function incrementStat(name) {
-  const dateKey = utcDateKey();
-  const mapKey = `${name}@${dateKey}`;
-  const count = (pendingStats.get(mapKey) || 0) + 1;
-  if (count >= 5) {
-    pendingStats.delete(mapKey);
-    const key = `stat-${name}-${dateKey}`;
-    const current = Number((await kvGetText(key, '0')) || 0);
-    await kvPutText(key, String(current + count), { expirationTtl: 2 * 24 * 3600 });
-  } else {
-    pendingStats.set(mapKey, count);
-  }
+// 统计按今日日期分 key（48h 过期自动回收），/stats 与面板展示真正的「今日」数据
+export async function incrementStat(name, step = 1) {
+  const dateKey = getStatDateKey(new Date(), getTimezone());
+  const key = `stat-${name}-${dateKey}`;
+  const current = Number(await kvGetText(key, '0'));
+  await kvPutText(key, String(current + step), { expirationTtl: 2 * 24 * 3600 });
 }
 
-export async function getStatCount(name, dateKey = utcDateKey()) {
-  const key = `stat-${name}-${dateKey}`;
-  const fromKv = Number((await kvGetText(key, '0')) || 0);
-  const fromMem = Number(pendingStats.get(`${name}@${dateKey}`) || 0);
-  return fromKv + fromMem;
+export async function getStatCount(name, dateKey = getStatDateKey(new Date(), getTimezone())) {
+  const count = Number(await kvGetText(`stat-${name}-${dateKey}`, '0'));
+  return count || Number(await kvGetText(`stat-${name}-${utcDateKey()}`, '0'));
+}
+
+export const KV_CLEAN_PREFIXES = {
+  cache: ['cd-', 'lastmsg-', 'mute-', 'user-photo-', 'user-bio-', 'backup-', 'keyword-violation-', 'pending-msgs-', 'pending-token-', 'force-reply-', 'last-reply-'],
+  stats: ['stat-'],
+  profiles: ['profile-', 'guest-tag-'],
+  maps: ['msg-map-', 'force-reply-', 'last-reply-'],
+  topics: ['guest-topic-', 'topic-guest-'],
+  blocklist: ['isblocked-'],
+};
+
+export const KV_TYPE_NAMES = {
+  cache: '临时缓存与频控记录',
+  stats: '运行统计数据',
+  profiles: '访客画像与标签',
+  maps: '消息映射记录',
+  topics: '论坛话题映射',
+  blocklist: '静音名单',
+  all: '全部 KV 数据',
+};
+
+// 遍历列出指定前缀的所有 KV Key（处理多页 cursor 分页）
+export async function listAllKvKeys(prefix = '', maxKeys = 2000) {
+  const kv = getKv();
+  if (!kv || typeof kv.list !== 'function') return [];
+  const results = [];
+  let cursor;
+  while (results.length < maxKeys) {
+    try {
+      const res = await kv.list({ prefix, limit: Math.min(1000, maxKeys - results.length), cursor });
+      for (const item of asArray(res?.keys)) {
+        const name = typeof item === 'string' ? item : item?.name;
+        if (name) results.push(name);
+      }
+      if (res?.list_complete || !res?.cursor) break;
+      cursor = res.cursor;
+    } catch {
+      break;
+    }
+  }
+  return results;
+}
+
+// 远程 KV 数据分类清理工具
+export async function cleanKvData(type = 'cache') {
+  if (!getKv()) {
+    clearMemoryCache();
+    return { ok: false, error: 'no-kv', count: 0 };
+  }
+  const allKeys = await listAllKvKeys();
+  const prefixes = KV_CLEAN_PREFIXES[type];
+  const targets = prefixes ? allKeys.filter((k) => prefixes.some((p) => k.startsWith(p))) : allKeys;
+  await Promise.all(targets.map((k) => kvDelete(k)));
+  clearMemoryCache();
+  return { ok: true, count: targets.length, type };
 }
 
 export async function checkCooldown(key, cooldownMs) {

@@ -158,6 +158,10 @@ export function hasExternalNotifier() {
   );
 }
 
+export function getTimezone() {
+  return getOptionalEnv('ENV_TIMEZONE', 'Asia/Shanghai');
+}
+
 export const ADMIN_COMMANDS = new Set([
   '/help',
   '/panel',
@@ -179,6 +183,8 @@ export const ADMIN_COMMANDS = new Set([
   '/back',
   '/user',
   '/tag',
+  '/clearkv',
+  '/cleankv',
 ]);
 
 export const ADMIN_GREETING = '*管理人好喵*，这里是人偶！\n\n发送 `/panel` 可打开交互式控制面板，发送 `/help` 可查看管理手册。';

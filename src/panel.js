@@ -7,10 +7,12 @@ import {
   updateRuntimeConfig,
   syncRemoteKeywordRules,
   getStatCount,
+  cleanKvData,
+  KV_TYPE_NAMES,
 } from './cache.js';
 import { invalidateMemoryCache } from './memory-cache.js';
-import { hasExternalNotifier } from './config.js';
-import { utcDateKey } from './format.js';
+import { hasExternalNotifier, getTimezone } from './config.js';
+import { getStatDateKey, utcDateKey } from './format.js';
 import {
   sendMarkdown,
   editMessageText,
@@ -38,6 +40,8 @@ const PAGE_NAMES = {
   forwarding: '转发通知设置',
   security: '频控安全设置',
   tools: '状态与维护工具',
+  cleankv: 'KV 数据清理',
+  cleankv_confirm: '确认清空全部 KV',
 };
 
 const KEY_PAGES = {
@@ -167,13 +171,55 @@ export function buildSettingPanel(config, rawPage = 'main') {
     lines.push(
       '• *规则库同步:* 支持从远程源同步最新拦截规则',
       '• *今日运行统计:* 实时统计系统各项指标',
+      '• *KV 数据清理:* 维护与清理远程 KV 数据库记录',
       '',
-      '_点击下方按钮可同步规则库或查看运行统计：_',
+      '_点击下方按钮可同步规则库、查看统计或清理数据：_',
     );
     actionRows = [
       [
         { text: '同步规则库', callback_data: 'setting:action:sync_keywords' },
         { text: '今日运行统计', callback_data: 'setting:action:stats' },
+      ],
+      [
+        { text: '🧹 清理远程 KV 数据', callback_data: 'setting:page:cleankv' },
+      ],
+    ];
+  } else if (page === 'cleankv') {
+    lines.push(
+      '🧹 *远程 KV 数据清理工具*',
+      '选择要清理的远程 KV 范围（操作立即生效）：',
+      '• *临时缓存:* 冷却时间、频控静音与临时防刷记录',
+      '• *运行统计:* 清理历史及今日的指标统计计数器',
+      '• *访客画像:* 清理客人建档资料与备注标签',
+      '• *消息映射:* 清理回复路由与会话映射历史',
+      '• *清空全部:* 危险操作！清空远程 KV 内所有数据',
+    );
+    actionRows = [
+      [
+        { text: '清理临时缓存', callback_data: 'setting:clean:cache' },
+        { text: '清理运行统计', callback_data: 'setting:clean:stats' },
+      ],
+      [
+        { text: '清理访客画像', callback_data: 'setting:clean:profiles' },
+        { text: '清理消息映射', callback_data: 'setting:clean:maps' },
+      ],
+      [
+        { text: '⚠️ 清空全部 KV 数据', callback_data: 'setting:clean:all_confirm' },
+      ],
+    ];
+  } else if (page === 'cleankv_confirm') {
+    lines.push(
+      '⚠️ *确认清空全部远程 KV 数据？*',
+      '',
+      '此操作将清空远程 KV 中的所有条目（包括配置、统计、客人画像与规则）！',
+      '此操作不可逆，请谨慎确认。',
+    );
+    actionRows = [
+      [
+        { text: '🚨 确认清空全部 KV (不可逆)', callback_data: 'setting:clean:all_execute' },
+      ],
+      [
+        { text: '取消返回', callback_data: 'setting:page:cleankv' },
       ],
     ];
   } else {
@@ -184,7 +230,7 @@ export function buildSettingPanel(config, rawPage = 'main') {
       '2\\. *内容审查设置* \\- 敏感词库、简介审查、昵称审查与拉黑阈值',
       '3\\. *转发通知设置* \\- 聚合延迟、交易安全提醒与通报策略',
       '4\\. *频控安全设置* \\- 防刷频控、静音时长、危险文件与离开模式',
-      '5\\. *状态与维护工具* \\- 规则库同步与今日系统运行统计',
+      '5\\. *状态与维护工具* \\- 规则库同步、今日统计与远程 KV 清理',
     );
     actionRows = [
       [
@@ -206,11 +252,17 @@ export function buildSettingPanel(config, rawPage = 'main') {
         { text: '刷新面板', callback_data: 'setting:refresh:main' },
         { text: '关闭面板', callback_data: 'setting:close' },
       ]
-    : [
-        { text: '< 返回主菜单', callback_data: 'setting:page:main' },
-        { text: '刷新', callback_data: `setting:refresh:${page}` },
-        { text: '关闭', callback_data: 'setting:close' },
-      ];
+    : page === 'cleankv' || page === 'cleankv_confirm'
+      ? [
+          { text: '< 返回维护工具', callback_data: 'setting:page:tools' },
+          { text: '刷新', callback_data: `setting:refresh:${page}` },
+          { text: '关闭', callback_data: 'setting:close' },
+        ]
+      : [
+          { text: '< 返回主菜单', callback_data: 'setting:page:main' },
+          { text: '刷新', callback_data: `setting:refresh:${page}` },
+          { text: '关闭', callback_data: 'setting:close' },
+        ];
 
   const text = lines.join('\n');
   const keyboard = {
@@ -254,7 +306,7 @@ export async function handleSettingCallback(callbackQuery) {
     }
 
     if (key === 'stats') {
-      const dateKey = utcDateKey();
+      const dateKey = getStatDateKey(new Date(), getTimezone());
       const [guestMessages, adminReplies, keywordBlocked, autoBlocked, blockedUsers] = await Promise.all([
         getStatCount('guest-message', dateKey),
         getStatCount('admin-replied', dateKey),
@@ -262,7 +314,7 @@ export async function handleSettingCallback(callbackQuery) {
         getStatCount('keyword-auto-blocked', dateKey),
         getStatCount('blocked-user-message', dateKey),
       ]);
-      const summary = `[今日运行统计 (${dateKey} UTC)]\n- 收到留言: ${guestMessages} 条\n- 已回信: ${adminReplies} 条\n- 敏感词拦截: ${keywordBlocked} 次\n- 自动拉黑: ${autoBlocked} 人\n- 静音名单拦截: ${blockedUsers} 次`;
+      const summary = `[今日运行统计 (${dateKey})]\n- 收到留言: ${guestMessages} 条\n- 已回信: ${adminReplies} 条\n- 敏感词拦截: ${keywordBlocked} 次\n- 自动拉黑: ${autoBlocked} 人\n- 静音名单拦截: ${blockedUsers} 次`;
       return answerCallbackQuery({
         callback_query_id: callbackQuery.id,
         text: summary,
@@ -273,8 +325,23 @@ export async function handleSettingCallback(callbackQuery) {
 
   let currentPage = 'main';
   let toast = '已更新设置';
+  let showAlert = false;
 
-  if (action === 'page') {
+  if (action === 'clean') {
+    if (key === 'all_confirm') {
+      currentPage = 'cleankv_confirm';
+      toast = '';
+    } else {
+      const cleanType = key === 'all_execute' ? 'all' : key;
+      const result = await cleanKvData(cleanType);
+      const name = KV_TYPE_NAMES[cleanType] || cleanType;
+      toast = !result.ok
+        ? (result.error === 'no-kv' ? '未检测到远程 KV 数据库绑定，无需清理喵。' : '清理失败喵。')
+        : (result.count > 0 ? `已成功清理 ${result.count} 条${name}喵！` : `当前没有需要清理的${name}喵。`);
+      currentPage = 'cleankv';
+      showAlert = true;
+    }
+  } else if (action === 'page') {
     currentPage = PAGE_ALIASES[key] || key || 'main';
     toast = `已切换至 ${PAGE_NAMES[currentPage] || currentPage}`;
   } else if (action === 'refresh') {
@@ -335,7 +402,7 @@ export async function handleSettingCallback(callbackQuery) {
 
   return answerCallbackQuery({
     callback_query_id: callbackQuery.id,
-    text: toast,
-    show_alert: false,
+    text: toast || undefined,
+    show_alert: showAlert,
   });
 }

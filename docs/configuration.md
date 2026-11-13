@@ -65,6 +65,7 @@
 | :--- | :--- | :--- |
 | `ENV_AWAY_MODE` | `false` | 离开模式（向留言客人自动回复离线说明） |
 | `ENV_AWAY_MESSAGE` | `人偶现在外出中，稍后会尽快回复您的留言喵。` | 离开模式的自动回复文案 |
+| `ENV_TIMEZONE` | `Asia/Shanghai` | 今日统计与时间展示的时区（支持 IANA 标准时区，如 `Asia/Shanghai`、`UTC` 等） |
 | `ENV_ENABLE_NOTIFICATION` | `true` | 是否向客人发送定期安全交易提醒 |
 | `ENV_USER_ACK_COOLDOWN_MS` | `30000` | 留言转达后向客人发送回执的冷却时间（毫秒） |
 | `ENV_COMMAND_WARNING_COOLDOWN_MS` | `60000` | 客人误触管理指令或被拦截提示的冷却时间（毫秒） |
@@ -276,6 +277,7 @@ ENV_BOT_COMMANDS=[{"command":"panel","description":"控制面板"},{"command":"s
 | :--- | :--- | :--- |
 | `/panel` | `/panel` | 打开交互式图形控制面板（支持3页切换） |
 | `/stats` | `/stats` | 查看今日消息数、回复数与各项拦截统计 |
+| `/clearkv` / `/cleankv` | `/clearkv [cache\|stats\|profiles\|maps\|all]` | 清理远程 KV 数据库记录（临时缓存、运行统计、访客画像、消息映射或清空全部） |
 | `/user` | `/user` 或 `/user UID` | 查看客人画像、留言数、违规记录与备注 |
 | `/tag` | `/tag 备注` 或 `/tag UID 备注` | 为客人添加身份备注标签（`/tag clear` 清除） |
 | `/quick` / `/q` | `/quick 标签` | 使用快捷短语一键回复客人 |

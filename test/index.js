@@ -22,12 +22,13 @@ import {
   normalizeMessageText,
   parseKeywordRule,
   MAX_KEYWORD_RULE_LENGTH,
+  getStatDateKey,
   utcDateKey,
   isDangerousDocument,
   buildMessageInfo,
   resolveTargetGuestId,
 } from '../src/format.js';
-import { memoryCache, getMemoryCache, setMemoryCache, isDuplicateUpdate } from '../src/memory-cache.js';
+import { memoryCache, getMemoryCache, setMemoryCache, clearMemoryCache, isDuplicateUpdate } from '../src/memory-cache.js';
 import { buildNotificationContent } from '../src/notifiers/base.js';
 
 let passed = 0;
@@ -134,12 +135,17 @@ assert.strictEqual(foundViolation.rule, '收u');
 done('Keyword matching and atomic batch moderation verified');
 
 // ------------------------------------------------------------------------------
-// 6. UTC Date Key（统计按日分片依赖）
+// 6. Date Key Formatting（时区与 UTC 分片依赖）
 // ------------------------------------------------------------------------------
 assert.strictEqual(utcDateKey(new Date('2026-11-04T00:30:00Z')), '2026-11-04');
 assert.strictEqual(utcDateKey(new Date('2026-01-05T23:59:59Z')), '2026-01-05');
 assert.match(utcDateKey(), /^\d{4}-\d{2}-\d{2}$/);
-done('UTC date key formatting verified');
+// Timezone-aware date key: 23:30 UTC on 2026-11-13 is 07:30 on 2026-11-14 in Asia/Shanghai
+assert.strictEqual(getStatDateKey(new Date('2026-11-13T23:30:00Z'), 'Asia/Shanghai'), '2026-11-14');
+assert.strictEqual(getStatDateKey(new Date('2026-11-13T23:30:00Z'), 'UTC'), '2026-11-13');
+// Invalid timezone gracefully falls back to UTC
+assert.strictEqual(getStatDateKey(new Date('2026-11-13T23:30:00Z'), 'Invalid_TimeZone'), '2026-11-13');
+done('Date key formatting (UTC and timezone-aware) verified');
 
 // ------------------------------------------------------------------------------
 // 7. Anti-Evasion Normalization & Regex Keyword Engine
@@ -361,5 +367,14 @@ assert.ok(card.includes('123456'));
 assert.ok(card.includes('VIP买家'));
 assert.ok(card.includes('已静音'));
 done('Guest profile card formatting verified');
+
+// ------------------------------------------------------------------------------
+// 20. Memory Cache Reset & Clear
+// ------------------------------------------------------------------------------
+setMemoryCache('test-clear-key', 'value123', 60000);
+assert.strictEqual(getMemoryCache('test-clear-key'), 'value123');
+clearMemoryCache();
+assert.strictEqual(getMemoryCache('test-clear-key'), undefined);
+done('Memory cache clear and invalidation verified');
 
 console.log(`\nAll ${passed} test groups passed with 0 errors!\n`);
