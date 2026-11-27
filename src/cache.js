@@ -5,7 +5,7 @@
 import {
   FRAUD_CACHE_TTL,
   getKeywordDbUrl,
-  getDefaultEnvConfig,
+  getDefaultConfig,
   getForwardChatId,
   getForwardThreadId,
   getAlertChatId,
@@ -107,9 +107,9 @@ export async function getRuntimeConfig() {
   if (cached) return cached;
 
   const kvCfg = await kvGetJson('runtime-settings', {});
-  const envDefaults = getDefaultEnvConfig();
+  const defaults = getDefaultConfig();
   const merged = {
-    ...envDefaults,
+    ...defaults,
     ...(kvCfg && typeof kvCfg === 'object' ? kvCfg : {}),
     // 路由目标与话题模式始终以最新环境变量为准，防止历史 KV 记录锁定旧的私聊 UID
     forward_chat_id: getForwardChatId(),

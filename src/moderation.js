@@ -2,7 +2,7 @@
 // src/moderation.js - 审查引擎（黑名单、频控、危险文件、头像与正则关键词）
 // ==============================================================================
 
-import { getAdminUid, getKeywordViolationTtl, asArray } from './config.js';
+import { getAdminUid, asArray } from './config.js';
 import { getMemoryCache, setMemoryCache } from './memory-cache.js';
 import {
   cachedKvGetJson,
@@ -13,6 +13,7 @@ import {
   kvPutText,
   incrementStat,
   fetchKeywordDb,
+  getRuntimeConfig,
 } from './cache.js';
 import { requestTelegram, getChat, sendMarkdown } from './telegram.js';
 import {
@@ -137,13 +138,14 @@ export async function findBlockedKeyword(message, config = null, extraText = '')
   return matchKeywordRules(normalized, await getKeywordRules());
 }
 
-export async function recordKeywordViolation(message, keyword) {
+export async function recordKeywordViolation(message, keyword, config = null) {
+  if (!config) config = await getRuntimeConfig();
   const senderKey = getSenderKey(message);
   const key = `keyword-violation-${senderKey}`;
   const current = await kvGetJson(key, { count: 0, expiresAt: 0 });
   const now = Date.now();
   const count = current.expiresAt > now ? Number(current.count || 0) + 1 : 1;
-  const ttl = getKeywordViolationTtl();
+  const ttl = config.keyword_violation_ttl_seconds;
   const record = {
     count,
     lastKeyword: keyword,

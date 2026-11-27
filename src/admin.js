@@ -2,7 +2,7 @@
 // src/admin.js - 管理指令、回调按钮路由与客人管理
 // ==============================================================================
 
-import { getAdminUid, getCommandWarningCooldownMs, asArray } from './config.js';
+import { getAdminUid, asArray } from './config.js';
 import { invalidateMemoryCache } from './memory-cache.js';
 import {
   kvGetJson,
@@ -12,6 +12,7 @@ import {
   incrementStat,
   sendCooldownPlainText,
   syncRemoteKeywordRules,
+  getRuntimeConfig,
   getGuestTag,
   setGuestTag,
   getGuestProfile,
@@ -161,11 +162,12 @@ export async function handleGuestAdminCommand(message, command) {
       ].join('\n'),
     );
   }
+  const { command_warning_cooldown_ms } = await getRuntimeConfig();
   return sendCooldownPlainText(
     chatId,
     `warn-admin-cmd-${chatId}`,
     '这个指令是人偶管理人用的喵，请直接发送你想留言的内容即可。',
-    getCommandWarningCooldownMs(),
+    command_warning_cooldown_ms,
   );
 }
 

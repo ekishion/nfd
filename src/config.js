@@ -98,18 +98,6 @@ export function getEnableForumTopics() {
   return getOptionalEnv('ENV_ENABLE_FORUM_TOPICS', 'false') === 'true';
 }
 
-export function getUserAckCooldownMs() {
-  return Number(getOptionalEnv('ENV_USER_ACK_COOLDOWN_MS', '30000'));
-}
-
-export function getCommandWarningCooldownMs() {
-  return Number(getOptionalEnv('ENV_COMMAND_WARNING_COOLDOWN_MS', '60000'));
-}
-
-export function getKeywordViolationTtl() {
-  return Number(getOptionalEnv('ENV_KEYWORD_VIOLATION_TTL_SECONDS', String(24 * 3600)));
-}
-
 // 可选功能的「默认开启」模式开关：显式设为 false/0/off/no 视为关闭（与 build.js FEATURE_OFF_VALUES 保持一致）
 const FEATURE_OFF_VALUES = ['false', '0', 'off', 'no'];
 
@@ -183,27 +171,33 @@ export const DEFAULT_NOTIFICATION = typeof defaultNotification === 'string' && d
       '4\\. 如遇可疑情况，请及时在群内或论坛反馈。',
     ].join('\n');
 
-export function getDefaultEnvConfig() {
+// 运行时配置的出厂默认值：审查与调优项不再提供环境变量，
+// 统一通过 /panel 或管理指令调整（存 KV runtime-settings 热生效）
+export function getDefaultConfig() {
   return {
-    req_username: getOptionalEnv('ENV_REQUIRE_USERNAME', 'false') === 'true',
-    req_photo: getOptionalEnv('ENV_REQUIRE_PHOTO', getOptionalEnv('ENV_REQUIRE_AVATAR', 'false')) === 'true',
-    req_bio: getOptionalEnv('ENV_REQUIRE_BIO', 'false') === 'true',
-    screen_nickname: getOptionalEnv('ENV_SCREEN_NICKNAME', 'true') !== 'false',
-    screen_bio: getOptionalEnv('ENV_SCREEN_BIO', 'true') !== 'false',
-    block_bio_links: getOptionalEnv('ENV_BLOCK_BIO_LINKS', 'false') === 'true',
-    auto_block: getOptionalEnv('ENV_AUTO_BLOCK_KEYWORD_VIOLATORS', 'true') !== 'false',
-    violation_limit: Number(getOptionalEnv('ENV_KEYWORD_VIOLATION_LIMIT', '3')),
-    delay_seconds: Math.max(0, Number(getOptionalEnv('ENV_FORWARD_DELAY_SECONDS', getOptionalEnv('ENV_FORWARD_DELAY', '0')))),
-    notice_admin: getOptionalEnv('ENV_KEYWORD_NOTICE_TO_ADMIN', 'true') !== 'false',
-    notice_user: getOptionalEnv('ENV_KEYWORD_NOTICE_TO_USER', 'true') !== 'false',
-    enable_notify: getOptionalEnv('ENV_ENABLE_NOTIFICATION', 'true') !== 'false',
-    flood_protect: getOptionalEnv('ENV_ENABLE_FLOOD_PROTECTION', 'true') !== 'false',
-    flood_limit: Number(getOptionalEnv('ENV_FLOOD_LIMIT', '5')),
-    flood_window_seconds: Number(getOptionalEnv('ENV_FLOOD_WINDOW_SECONDS', '10')),
-    flood_mute_seconds: Number(getOptionalEnv('ENV_FLOOD_MUTE_SECONDS', '60')),
-    block_executables: getOptionalEnv('ENV_BLOCK_EXECUTABLES', 'true') !== 'false',
-    away_mode: getOptionalEnv('ENV_AWAY_MODE', 'false') === 'true',
-    away_message: getOptionalEnv('ENV_AWAY_MESSAGE', '人偶现在外出中，稍后会尽快回复您的留言喵。'),
+    req_username: false,
+    req_photo: false,
+    req_bio: false,
+    screen_nickname: true,
+    screen_bio: true,
+    block_bio_links: false,
+    auto_block: true,
+    violation_limit: 3,
+    delay_seconds: 0,
+    notice_admin: true,
+    notice_user: true,
+    enable_notify: true,
+    flood_protect: true,
+    flood_limit: 5,
+    flood_window_seconds: 10,
+    flood_mute_seconds: 60,
+    block_executables: true,
+    away_mode: false,
+    away_message: '人偶现在外出中，稍后会尽快回复您的留言喵。',
+    user_ack_cooldown_ms: 30000,
+    command_warning_cooldown_ms: 60000,
+    keyword_violation_ttl_seconds: 86400,
+    // 路由目标与话题模式始终以最新环境变量为准，防止历史 KV 记录锁定旧值
     forward_chat_id: getForwardChatId(),
     forward_thread_id: getForwardThreadId(),
     alert_chat_id: getAlertChatId(),

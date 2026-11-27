@@ -24,6 +24,11 @@ function cycleValue(values, current) {
   return values[(values.indexOf(current) + 1) % values.length];
 }
 
+// 秒数的人类可读展示（不足一天按小时计）
+function ttlLabel(seconds) {
+  return seconds < 86400 ? `${seconds / 3600} 小时` : `${seconds / 86400} 天`;
+}
+
 function onOffMd(val) {
   return val ? '\\[ON\\]' : '\\[OFF\\]';
 }
@@ -57,13 +62,17 @@ const KEY_PAGES = {
   screen_nickname: 'content',
   auto_block: 'content',
   violation_limit: 'content',
+  keyword_violation_ttl_seconds: 'content',
   notice_admin: 'content',
   notice_user: 'content',
   delay_seconds: 'forwarding',
   enable_notify: 'forwarding',
+  user_ack_cooldown_ms: 'forwarding',
   flood_protect: 'security',
   flood_limit: 'security',
+  flood_window_seconds: 'security',
   flood_mute_seconds: 'security',
+  command_warning_cooldown_ms: 'security',
   block_executables: 'security',
   away_mode: 'security',
 };
@@ -102,6 +111,7 @@ export function buildSettingPanel(config, rawPage = 'main') {
       `• *昵称与用户名审查:* ${onOffMd(config.screen_nickname !== false)}`,
       `• *敏感词多次自动拉黑:* ${onOffMd(config.auto_block)}`,
       `• *敏感词拉黑阈值:* \`${config.violation_limit} 次\``,
+      `• *违规计数窗口:* \`${ttlLabel(config.keyword_violation_ttl_seconds)}\``,
       `• *敏感词通报管理:* ${onOffMd(config.notice_admin)}`,
       `• *敏感词提示客人:* ${onOffMd(config.notice_user)}`,
       '',
@@ -120,12 +130,16 @@ export function buildSettingPanel(config, rawPage = 'main') {
         { text: btnLabel('通报管理', config.notice_admin), callback_data: 'setting:toggle:notice_admin' },
         { text: btnLabel('提示客人', config.notice_user), callback_data: 'setting:toggle:notice_user' },
       ],
+      [
+        { text: `违规窗口: ${ttlLabel(config.keyword_violation_ttl_seconds)}`, callback_data: 'setting:cycle:keyword_violation_ttl_seconds' },
+      ],
     ];
   } else if (page === 'forwarding') {
     const delayText = config.delay_seconds > 0 ? `${config.delay_seconds} 秒` : '即时转发 \\[OFF\\]';
     lines.push(
       `• *转发聚合延迟:* \`${delayText}\``,
       `• *定期交易安全提醒:* ${onOffMd(config.enable_notify)}`,
+      `• *留言回执冷却:* \`${config.user_ack_cooldown_ms / 1000} 秒\``,
       '',
       '_点击下方按钮可调节延迟或切换通知开关：_',
     );
@@ -135,12 +149,16 @@ export function buildSettingPanel(config, rawPage = 'main') {
         { text: `转发延迟: ${delayLabel}`, callback_data: 'setting:cycle:delay_seconds' },
         { text: btnLabel('交易提醒', config.enable_notify), callback_data: 'setting:toggle:enable_notify' },
       ],
+      [
+        { text: `回执冷却: ${config.user_ack_cooldown_ms / 1000}s`, callback_data: 'setting:cycle:user_ack_cooldown_ms' },
+      ],
     ];
   } else if (page === 'security') {
     lines.push(
       `• *短时防刷频控:* ${onOffMd(config.flood_protect)}`,
-      `• *频控条数阈值:* \`${config.flood_limit || 5} 条 / ${config.flood_window_seconds || 10}秒\``,
-      `• *频控静音时长:* \`${config.flood_mute_seconds || 60} 秒\``,
+      `• *频控条数阈值:* \`${config.flood_limit} 条 / ${config.flood_window_seconds}秒\``,
+      `• *频控静音时长:* \`${config.flood_mute_seconds} 秒\``,
+      `• *拦截提示冷却:* \`${config.command_warning_cooldown_ms / 1000} 秒\``,
       `• *拦截危险安装包/可执行文件:* ${onOffMd(config.block_executables)}`,
       `• *离开模式 \\(自动应答\\):* ${onOffMd(config.away_mode)}`,
       `• *离开提示文案:* \`${(config.away_message || '外出中').replace(/[`\\]/g, '').slice(0, 25)}\``,
@@ -150,11 +168,15 @@ export function buildSettingPanel(config, rawPage = 'main') {
     actionRows = [
       [
         { text: btnLabel('防刷频控', config.flood_protect), callback_data: 'setting:toggle:flood_protect' },
-        { text: `频控条数: ${config.flood_limit || 5}条`, callback_data: 'setting:cycle:flood_limit' },
+        { text: `频控条数: ${config.flood_limit}条`, callback_data: 'setting:cycle:flood_limit' },
       ],
       [
-        { text: `静音时长: ${config.flood_mute_seconds || 60}s`, callback_data: 'setting:cycle:flood_mute_seconds' },
+        { text: `窗口时长: ${config.flood_window_seconds}s`, callback_data: 'setting:cycle:flood_window_seconds' },
+        { text: `静音时长: ${config.flood_mute_seconds}s`, callback_data: 'setting:cycle:flood_mute_seconds' },
+      ],
+      [
         { text: btnLabel('危险文件', config.block_executables), callback_data: 'setting:toggle:block_executables' },
+        { text: `提示冷却: ${config.command_warning_cooldown_ms / 1000}s`, callback_data: 'setting:cycle:command_warning_cooldown_ms' },
       ],
       [
         { text: btnLabel('离开模式', config.away_mode), callback_data: 'setting:toggle:away_mode' },
@@ -341,10 +363,26 @@ export async function handleSettingCallback(callbackQuery) {
       const nextVal = cycleValue([3, 5, 8, 10], config.flood_limit || 5);
       await updateRuntimeConfig({ flood_limit: nextVal });
       toast = `频控条数调整为: ${nextVal} 条 / 10s`;
+    } else if (key === 'flood_window_seconds') {
+      const nextVal = cycleValue([5, 10, 15, 30], config.flood_window_seconds || 10);
+      await updateRuntimeConfig({ flood_window_seconds: nextVal });
+      toast = `频控窗口调整为: ${nextVal} 秒`;
     } else if (key === 'flood_mute_seconds') {
       const nextVal = cycleValue([30, 60, 120, 300], config.flood_mute_seconds || 60);
       await updateRuntimeConfig({ flood_mute_seconds: nextVal });
       toast = `频控静音时长调整为: ${nextVal} 秒`;
+    } else if (key === 'user_ack_cooldown_ms') {
+      const nextVal = cycleValue([10000, 30000, 60000, 120000], config.user_ack_cooldown_ms || 30000);
+      await updateRuntimeConfig({ user_ack_cooldown_ms: nextVal });
+      toast = `回执冷却调整为: ${nextVal / 1000} 秒`;
+    } else if (key === 'command_warning_cooldown_ms') {
+      const nextVal = cycleValue([30000, 60000, 120000, 300000], config.command_warning_cooldown_ms || 60000);
+      await updateRuntimeConfig({ command_warning_cooldown_ms: nextVal });
+      toast = `提示冷却调整为: ${nextVal / 1000} 秒`;
+    } else if (key === 'keyword_violation_ttl_seconds') {
+      const nextVal = cycleValue([3600, 86400, 259200, 604800], config.keyword_violation_ttl_seconds || 86400);
+      await updateRuntimeConfig({ keyword_violation_ttl_seconds: nextVal });
+      toast = `违规计数窗口调整为: ${ttlLabel(nextVal)}`;
     }
   }
 

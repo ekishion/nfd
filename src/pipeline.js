@@ -9,8 +9,6 @@ import {
   DEFAULT_NOTIFICATION,
   getAdminUid,
   getForwardChatId,
-  getUserAckCooldownMs,
-  getCommandWarningCooldownMs,
   sleep,
 } from './config.js';
 import {
@@ -123,7 +121,7 @@ export async function handleGuestMessage(message) {
   const senderKey = getSenderKey(message);
   const sourceChatId = String(message.chat.id);
   const config = await getRuntimeConfig();
-  const warningCooldown = getCommandWarningCooldownMs();
+  const warningCooldown = config.command_warning_cooldown_ms;
 
   // 建档、统计与用户检查互不依赖，并行执行
   const needsBio = Boolean(config.screen_bio !== false || config.req_bio || config.block_bio_links);
@@ -307,7 +305,7 @@ export async function processGuestMessageBatch(messages, config = null) {
 
   if (blockedResult) {
     const targetMsg = violatingMessage || firstMessage;
-    const violation = await recordKeywordViolation(targetMsg, blockedResult.rule);
+    const violation = await recordKeywordViolation(targetMsg, blockedResult.rule, config);
     if (config.auto_block && violation.count >= config.violation_limit) {
       await setUserBlocked(senderKey, true);
       await incrementStat('keyword-auto-blocked');
@@ -317,7 +315,7 @@ export async function processGuestMessageBatch(messages, config = null) {
       const text = violation.count >= config.violation_limit
         ? '多次发送不能转达的内容，这里暂时不能继续留言了喵。'
         : '这条留言含有暂时不能转达的词，人偶先收起来了喵。';
-      return sendCooldownPlainText(sourceChatId, `keyword-notice-${senderKey}`, text, getCommandWarningCooldownMs());
+      return sendCooldownPlainText(sourceChatId, `keyword-notice-${senderKey}`, text, config.command_warning_cooldown_ms);
     }
     return;
   }
@@ -415,7 +413,7 @@ export async function handleGuestDelivered(message, config = null) {
     sourceChatId,
     `deliver-ack-${senderKey}`,
     '留言已经交给管理人啦，人偶会乖乖等回信喵。',
-    getUserAckCooldownMs(),
+    config.user_ack_cooldown_ms,
   );
   await handleNotify(message, config);
 }
