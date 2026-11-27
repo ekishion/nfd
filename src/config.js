@@ -1,5 +1,5 @@
 // ==============================================================================
-// src/config.js - Configuration, Constants & Dynamic Environment Accessors
+// src/config.js - 配置、常量与动态环境变量访问器
 // ==============================================================================
 
 import defaultStartMessage from '../data/startMessage.md';
@@ -79,7 +79,7 @@ export function getBotCommands() {
   }
 
   if (parsed) return parsed;
-  console.log(JSON.stringify({ warning: 'ENV_BOT_COMMANDS 无法解析为有效指令清单，命令菜单未注册' }));
+  console.warn(JSON.stringify({ warning: 'ENV_BOT_COMMANDS 无法解析为有效指令清单，命令菜单未注册' }));
   return null;
 }
 

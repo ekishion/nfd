@@ -1,24 +1,29 @@
 // ==============================================================================
-// src/panel.js - Emoji-Free Multi-Page Interactive Settings Control Panel
+// src/panel.js - 多页交互式设置控制面板
 // ==============================================================================
 
 import {
   getRuntimeConfig,
   updateRuntimeConfig,
   syncRemoteKeywordRules,
-  getStatCount,
+  collectDailyStats,
   cleanKvData,
-  KV_TYPE_NAMES,
+  formatCleanKvResult,
 } from './cache.js';
 import { invalidateMemoryCache } from './memory-cache.js';
-import { hasExternalNotifier, getTimezone } from './config.js';
-import { getStatDateKey, utcDateKey } from './format.js';
+import { hasExternalNotifier } from './config.js';
+import { cleanKvKeyboard } from './format.js';
 import {
   sendMarkdown,
   editMessageText,
   deleteMessage,
   answerCallbackQuery,
 } from './telegram.js';
+
+// 在候选值列表中轮转：当前值不在列表时从头开始
+function cycleValue(values, current) {
+  return values[(values.indexOf(current) + 1) % values.length];
+}
 
 function onOffMd(val) {
   return val ? '\\[ON\\]' : '\\[OFF\\]';
@@ -181,12 +186,12 @@ export function buildSettingPanel(config, rawPage = 'main') {
         { text: '今日运行统计', callback_data: 'setting:action:stats' },
       ],
       [
-        { text: '🧹 清理远程 KV 数据', callback_data: 'setting:page:cleankv' },
+        { text: '清理远程 KV 数据', callback_data: 'setting:page:cleankv' },
       ],
     ];
   } else if (page === 'cleankv') {
     lines.push(
-      '🧹 *远程 KV 数据清理工具*',
+      '*远程 KV 数据清理工具*',
       '选择要清理的远程 KV 范围（操作立即生效）：',
       '• *临时缓存:* 冷却时间、频控静音与临时防刷记录',
       '• *运行统计:* 清理历史及今日的指标统计计数器',
@@ -194,36 +199,24 @@ export function buildSettingPanel(config, rawPage = 'main') {
       '• *消息映射:* 清理回复路由与会话映射历史',
       '• *清空全部:* 危险操作！清空远程 KV 内所有数据',
     );
-    actionRows = [
-      [
-        { text: '清理临时缓存', callback_data: 'setting:clean:cache' },
-        { text: '清理运行统计', callback_data: 'setting:clean:stats' },
-      ],
-      [
-        { text: '清理访客画像', callback_data: 'setting:clean:profiles' },
-        { text: '清理消息映射', callback_data: 'setting:clean:maps' },
-      ],
-      [
-        { text: '⚠️ 清空全部 KV 数据', callback_data: 'setting:clean:all_confirm' },
-      ],
-    ];
+    actionRows = cleanKvKeyboard().inline_keyboard;
   } else if (page === 'cleankv_confirm') {
     lines.push(
-      '⚠️ *确认清空全部远程 KV 数据？*',
+      '*确认清空全部远程 KV 数据？*',
       '',
       '此操作将清空远程 KV 中的所有条目（包括配置、统计、客人画像与规则）！',
       '此操作不可逆，请谨慎确认。',
     );
     actionRows = [
       [
-        { text: '🚨 确认清空全部 KV (不可逆)', callback_data: 'setting:clean:all_execute' },
+        { text: '确认清空全部 KV (不可逆)', callback_data: 'setting:clean:all_execute' },
       ],
       [
         { text: '取消返回', callback_data: 'setting:page:cleankv' },
       ],
     ];
   } else {
-    // Default page: 'main'
+    // 默认页：主菜单
     lines.push(
       '请选择要配置的二级功能模块：',
       '1\\. *访客门槛设置* \\- 用户名、头像、简介必填与外链拦截',
@@ -306,15 +299,8 @@ export async function handleSettingCallback(callbackQuery) {
     }
 
     if (key === 'stats') {
-      const dateKey = getStatDateKey(new Date(), getTimezone());
-      const [guestMessages, adminReplies, keywordBlocked, autoBlocked, blockedUsers] = await Promise.all([
-        getStatCount('guest-message', dateKey),
-        getStatCount('admin-replied', dateKey),
-        getStatCount('keyword-blocked', dateKey),
-        getStatCount('keyword-auto-blocked', dateKey),
-        getStatCount('blocked-user-message', dateKey),
-      ]);
-      const summary = `[今日运行统计 (${dateKey})]\n- 收到留言: ${guestMessages} 条\n- 已回信: ${adminReplies} 条\n- 敏感词拦截: ${keywordBlocked} 次\n- 自动拉黑: ${autoBlocked} 人\n- 静音名单拦截: ${blockedUsers} 次`;
+      const stats = await collectDailyStats();
+      const summary = `[今日运行统计 (${stats.dateKey})]\n- 收到留言: ${stats['guest-message']} 条\n- 已回信: ${stats['admin-replied']} 条\n- 敏感词拦截: ${stats['keyword-blocked']} 次\n- 自动拉黑: ${stats['keyword-auto-blocked']} 人\n- 静音名单拦截: ${stats['blocked-user-message']} 次`;
       return answerCallbackQuery({
         callback_query_id: callbackQuery.id,
         text: summary,
@@ -334,10 +320,7 @@ export async function handleSettingCallback(callbackQuery) {
     } else {
       const cleanType = key === 'all_execute' ? 'all' : key;
       const result = await cleanKvData(cleanType);
-      const name = KV_TYPE_NAMES[cleanType] || cleanType;
-      toast = !result.ok
-        ? (result.error === 'no-kv' ? '未检测到远程 KV 数据库绑定，无需清理喵。' : '清理失败喵。')
-        : (result.count > 0 ? `已成功清理 ${result.count} 条${name}喵！` : `当前没有需要清理的${name}喵。`);
+      toast = formatCleanKvResult(cleanType, result);
       currentPage = 'cleankv';
       showAlert = true;
     }
@@ -349,16 +332,9 @@ export async function handleSettingCallback(callbackQuery) {
     invalidateMemoryCache('runtime-config');
     toast = '已刷新当前配置';
   } else if (action === 'toggle') {
+    // 运行时配置已合并环境默认值，键必然存在，直接取反即可
     const config = await getRuntimeConfig();
-    let currentVal = config[key];
-    if (currentVal === undefined) {
-      if (['screen_nickname', 'screen_bio', 'auto_block', 'notice_admin', 'notice_user', 'enable_notify', 'flood_protect', 'block_executables'].includes(key)) {
-        currentVal = true;
-      } else {
-        currentVal = false;
-      }
-    }
-    const nextVal = !currentVal;
+    const nextVal = !config[key];
     await updateRuntimeConfig({ [key]: nextVal });
     currentPage = getPageForKey(key);
     toast = `已${nextVal ? '开启 [ON]' : '关闭 [OFF]'}`;
@@ -366,23 +342,19 @@ export async function handleSettingCallback(callbackQuery) {
     const config = await getRuntimeConfig();
     currentPage = getPageForKey(key);
     if (key === 'violation_limit') {
-      const limits = [1, 2, 3, 5];
-      const nextVal = limits[(limits.indexOf(config.violation_limit) + 1) % limits.length] || 3;
+      const nextVal = cycleValue([1, 2, 3, 5], config.violation_limit);
       await updateRuntimeConfig({ violation_limit: nextVal });
       toast = `拉黑阈值调整为: ${nextVal} 次`;
     } else if (key === 'delay_seconds') {
-      const delays = [0, 3, 5, 10, 15];
-      const nextVal = delays[(delays.indexOf(config.delay_seconds) + 1) % delays.length] ?? 0;
+      const nextVal = cycleValue([0, 3, 5, 10, 15], config.delay_seconds);
       await updateRuntimeConfig({ delay_seconds: nextVal });
       toast = nextVal > 0 ? `转发延迟调整为: ${nextVal} 秒` : '转发延迟已关闭 (即时转发)';
     } else if (key === 'flood_limit') {
-      const floodLimits = [3, 5, 8, 10];
-      const nextVal = floodLimits[(floodLimits.indexOf(config.flood_limit || 5) + 1) % floodLimits.length] || 5;
+      const nextVal = cycleValue([3, 5, 8, 10], config.flood_limit || 5);
       await updateRuntimeConfig({ flood_limit: nextVal });
       toast = `频控条数调整为: ${nextVal} 条 / 10s`;
     } else if (key === 'flood_mute_seconds') {
-      const muteTimes = [30, 60, 120, 300];
-      const nextVal = muteTimes[(muteTimes.indexOf(config.flood_mute_seconds || 60) + 1) % muteTimes.length] || 60;
+      const nextVal = cycleValue([30, 60, 120, 300], config.flood_mute_seconds || 60);
       await updateRuntimeConfig({ flood_mute_seconds: nextVal });
       toast = `频控静音时长调整为: ${nextVal} 秒`;
     }

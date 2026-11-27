@@ -92,7 +92,7 @@ function resolveActiveModules() {
     || process.env.BUILD_ALL_NOTIFIERS === 'true'
     || process.env.NODE_ENV === 'test';
 
-  // Find which notifier channels have environment variables configured
+  // 找出已配置环境变量的推送通道
   const activeChannels = NOTIFIER_MAP.filter((item) => {
     if (isBuildAll) return true;
     if (isEnvConfigured([item.env])) return true;
@@ -117,7 +117,7 @@ function resolveActiveModules() {
     notifierModules.push('notifiers/index.js');
     console.log(`  ✔ 外部推送通道: ${activeChannels.map((ch) => ch.key).join(', ')}`);
   } else {
-    // Zero external notification channels configured: inject stub dispatcher without bundling any sub-channel files
+    // 未配置任何外部推送通道：注入空分发器，不打包任何子通道文件
     notifierModules.push({
       virtualName: 'notifiers/index.js (stub)',
       code: `
@@ -129,7 +129,7 @@ export async function dispatchNotification() {}
     console.log('  ✘ 外部推送通道 -> stub');
   }
 
-  // Optional feature modules: bundle real implementation only when its gate allows
+  // 可选功能模块：仅在开关允许时打包真实实现
   const featureModules = FEATURE_MODULES.map((feature) => {
     if (isFeatureActive(feature, isBuildAll)) {
       console.log(`  ✔ ${feature.name} (${feature.file})`);
@@ -197,21 +197,21 @@ function bundle() {
       code = fs.readFileSync(filePath, 'utf8');
     }
 
-    // In config.js, inline the data file contents
+    // config.js 内联数据文件内容
     if (file === 'config.js') {
       code = code.replace(/import\s+defaultStartMessage\s+from\s+['"].*?['"];?/g, `const defaultStartMessage = ${JSON.stringify(defaultStartMsg)};`);
       code = code.replace(/import\s+defaultNotification\s+from\s+['"].*?['"];?/g, `const defaultNotification = ${JSON.stringify(defaultNotifyMsg)};`);
     }
 
-    // Strip all ES module imports (both single-line and multi-line)
+    // 剥离全部 ES module import（含单行与多行）
     code = code.replace(/import\s+[\s\S]*?from\s+['"].*?['"];?\r?\n?/g, '');
     code = code.replace(/import\s+['"].*?['"];?\r?\n?/g, '');
 
-    // Strip named exports: "export const", "export function", "export async function", "export let", "export var"
+    // 剥离具名导出：export const / function / async function / let / var / class
     code = code.replace(/^\s*export\s+(const|let|var|function|async function|class)\s+/gm, '$1 ');
     code = code.replace(/^\s*export\s*\{[^}]*\};?\r?\n?/gm, '');
 
-    // Keep "export default" only in index.js, remove from any other file if present
+    // export default 仅保留 index.js 的，其余文件若存在则移除
     if (file !== 'index.js') {
       code = code.replace(/export\s+default\s*[\s\S]*?;\r?\n?/g, '');
     }

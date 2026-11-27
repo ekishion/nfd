@@ -1,5 +1,5 @@
 // ==============================================================================
-// src/notifiers/serverchan.js - ServerChan WeChat Notification Adapter
+// src/notifiers/serverchan.js - ServerChan 微信通知适配器
 // ==============================================================================
 
 import { getServerchanKey } from '../config.js';

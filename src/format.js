@@ -1,5 +1,5 @@
 // ==============================================================================
-// src/format.js - Pure Formatting, Parsing & Screening Helpers
+// src/format.js - 纯格式化 / 解析 / 筛选辅助函数
 // 无任何依赖（不碰 env/网络/KV），测试直接 import，打包为首个 base 模块
 // ==============================================================================
 
@@ -191,7 +191,7 @@ export function adminMessageKeyboard(guestChatId = '') {
   ];
   if (guestChatId) {
     rows.push([
-      copyTextButton('📋 复制客人 UID', guestChatId),
+      copyTextButton('复制客人 UID', guestChatId),
     ]);
   }
   return { inline_keyboard: rows };
@@ -208,7 +208,7 @@ export function guestProfileKeyboard(guestChatId = '') {
         { text: '解除屏蔽', callback_data: `unblock${suffix}` },
       ],
       [
-        copyTextButton('📋 复制客人 UID', guestChatId),
+        copyTextButton('复制客人 UID', guestChatId),
       ],
     ],
   };
@@ -219,6 +219,25 @@ export function revokeReplyKeyboard(guestChatId, messageId) {
     inline_keyboard: [[
       { text: '撤回这条回复', callback_data: `revoke:${guestChatId}:${messageId}` },
     ]],
+  };
+}
+
+// /clearkv 帮助面板与控制面板 KV 清理页共用的清理按钮
+export function cleanKvKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: '清理临时缓存', callback_data: 'setting:clean:cache' },
+        { text: '清理运行统计', callback_data: 'setting:clean:stats' },
+      ],
+      [
+        { text: '清理访客画像', callback_data: 'setting:clean:profiles' },
+        { text: '清理消息映射', callback_data: 'setting:clean:maps' },
+      ],
+      [
+        { text: '清空全部 KV 数据', callback_data: 'setting:clean:all_confirm' },
+      ],
+    ],
   };
 }
 
@@ -239,18 +258,45 @@ export function normalizeMessageText(text = '') {
   if (!text || typeof text !== 'string') return '';
   return text
     .normalize('NFKC')
-    // Strip zero-width, invisible & direction marks
+    // 去除零宽字符、不可见与方向控制符（常见绕过手段）
     .replace(/[\u200B-\u200F\uFEFF\u2060\u180E\u00AD]/g, '')
-    // Normalize multi-whitespace
+    // 连续空白归一
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+// 在已归一化的文本上按规则表匹配：正则规则取首个命中切片，文本规则做小写包含。
+// 纯函数，moderation.js 与测试共用同一实现
+export function matchKeywordRules(normalizedText, rules) {
+  const lowerNormalized = normalizedText.toLowerCase();
+  for (const rule of rules) {
+    if (rule.isRegex && rule.regex) {
+      const match = normalizedText.match(rule.regex);
+      if (match) {
+        return {
+          matched: true,
+          rule: rule.raw,
+          snippet: match[0],
+        };
+      }
+    } else if (rule.text) {
+      if (lowerNormalized.includes(rule.text)) {
+        return {
+          matched: true,
+          rule: rule.raw,
+          snippet: rule.raw,
+        };
+      }
+    }
+  }
+  return null;
 }
 
 export function parseKeywordRule(rawRule) {
   const raw = String(rawRule || '').trim();
   if (!raw) return null;
   if (raw.length > MAX_KEYWORD_RULE_LENGTH) {
-    console.log(JSON.stringify({ error: 'keyword-rule-too-long', length: raw.length, max: MAX_KEYWORD_RULE_LENGTH }));
+    console.error(JSON.stringify({ error: 'keyword-rule-too-long', length: raw.length, max: MAX_KEYWORD_RULE_LENGTH }));
     return null;
   }
 
@@ -266,7 +312,7 @@ export function parseKeywordRule(rawRule) {
         regex,
       };
     } catch (err) {
-      console.log(JSON.stringify({ error: 'invalid-regex-rule', raw, message: err.message }));
+      console.error(JSON.stringify({ error: 'invalid-regex-rule', raw, message: err.message }));
       return {
         raw,
         isRegex: false,

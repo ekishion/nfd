@@ -1,6 +1,5 @@
 // ==============================================================================
-// src/index.js - Cloudflare Worker Entry & Webhook Router
-// Supports Cloudflare Git Auto-Deploy (Module Worker) & Legacy Service Worker
+// src/index.js - Cloudflare Worker 入口与 Webhook 路由（模块 Worker，支持 Git 自动部署）
 // ==============================================================================
 
 import {
@@ -35,7 +34,7 @@ export async function ensureBotCommandsSynced() {
 function warnMissingSecret() {
   if (secretWarningLogged) return;
   secretWarningLogged = true;
-  console.log(JSON.stringify({ warning: 'ENV_BOT_SECRET 未配置，webhook 处于无鉴权状态，任何人都可以伪造更新请求' }));
+  console.warn(JSON.stringify({ warning: 'ENV_BOT_SECRET 未配置，webhook 处于无鉴权状态，任何人都可以伪造更新请求' }));
 }
 
 async function leaveUnauthorizedChat(chat) {
@@ -43,7 +42,7 @@ async function leaveUnauthorizedChat(chat) {
   try {
     await leaveChat(chat.id);
   } catch (err) {
-    console.log(JSON.stringify({ error: 'auto-leave-failed', chatId: chat.id, message: err.message }));
+    console.error(JSON.stringify({ error: 'auto-leave-failed', chatId: chat.id, message: err.message }));
   }
 }
 
@@ -87,7 +86,7 @@ export async function handleWebhook(request, ctx = null) {
     update = await request.json();
   } catch (err) {
     // 仍返回 200，避免 Telegram 对异常载荷反复重试
-    console.log(JSON.stringify({ error: 'webhook-invalid-json', message: err.message }));
+    console.error(JSON.stringify({ error: 'webhook-invalid-json', message: err.message }));
     return new Response('Ok');
   }
 
@@ -105,23 +104,21 @@ export async function onUpdate(update) {
     if (update.update_id && isDuplicateUpdate(update.update_id)) {
       return;
     }
+    // 客人编辑已发消息不重新转达，避免整批重发与频控重复计数
+    if (update.edited_message || update.edited_business_message) return;
     if (update.my_chat_member) {
       await onMyChatMember(update.my_chat_member);
     } else if (update.message) {
       await onMessage(update.message);
     } else if (update.business_message) {
       await onMessage(update.business_message);
-    } else if (update.edited_business_message) {
-      await onMessage(update.edited_business_message);
-    } else if (update.edited_message) {
-      await onMessage(update.edited_message);
     } else if (update.channel_post) {
       await onMessage(update.channel_post);
     } else if (update.callback_query) {
       await onCallbackQuery(update.callback_query);
     }
   } catch (err) {
-    console.log(JSON.stringify({ error: 'onUpdate-failed', message: err.message, stack: err.stack }));
+    console.error(JSON.stringify({ error: 'onUpdate-failed', message: err.message, stack: err.stack }));
   }
 }
 
@@ -245,12 +242,10 @@ export async function registerWebhook(requestUrl) {
     // 平白增加大群的 webhook 请求量
     allowed_updates: [
       'message',
-      'edited_message',
       'channel_post',
       'callback_query',
       'my_chat_member',
       'business_message',
-      'edited_business_message',
     ],
     drop_pending_updates: true,
   });
@@ -274,7 +269,7 @@ export default {
   async scheduled(event, env, ctx) {
     if (env) Object.assign(globalThis, env);
     const task = flushStalePendingBatches().catch((err) => {
-      console.log(JSON.stringify({ error: 'flush-pending-batches-failed', message: err.message }));
+      console.error(JSON.stringify({ error: 'flush-pending-batches-failed', message: err.message }));
     });
     if (ctx && typeof ctx.waitUntil === 'function') {
       ctx.waitUntil(task);

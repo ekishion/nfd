@@ -1,5 +1,5 @@
 // ==============================================================================
-// src/notifiers/pushdeer.js - PushDeer Native & Self-Hosted Push Adapter
+// src/notifiers/pushdeer.js - PushDeer 官方与自建服务推送适配器
 // ==============================================================================
 
 import { getPushdeerKey, getPushdeerUrl } from '../config.js';

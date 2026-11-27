@@ -1,5 +1,5 @@
 // ==============================================================================
-// src/moderation.js - Moderation Engine (Blacklist, Flood, Dangerous Files, Avatar & Regex Keywords)
+// src/moderation.js - 审查引擎（黑名单、频控、危险文件、头像与正则关键词）
 // ==============================================================================
 
 import { getAdminUid, getKeywordViolationTtl, asArray } from './config.js';
@@ -23,8 +23,7 @@ import {
   getSenderKey,
   normalizeMessageText,
   parseKeywordRule,
-  hasBioLinks,
-  isDangerousDocument,
+  matchKeywordRules,
 } from './format.js';
 import { dispatchNotification } from './notifiers/index.js';
 
@@ -33,7 +32,7 @@ export async function isUserBlocked(chatId) {
 }
 
 export async function setUserBlocked(chatId, blocked) {
-  return cachedKvPutJson(`isblocked-${chatId}`, blocked, {}, 60000);
+  return cachedKvPutJson(`isblocked-${chatId}`, blocked);
 }
 
 export async function checkFloodLimit(chatId, config) {
@@ -88,7 +87,7 @@ export async function checkUserHasPhoto(userId) {
     await kvPutJson(key, hasPhoto, { expirationTtl: ttl });
     return hasPhoto;
   } catch (e) {
-    console.log(JSON.stringify({ error: 'checkUserHasPhoto-failed', userId, message: e.message }));
+    console.error(JSON.stringify({ error: 'checkUserHasPhoto-failed', userId, message: e.message }));
     return true;
   }
 }
@@ -105,10 +104,10 @@ export async function getUserBio(userId) {
     const res = await getChat(numericId);
     if (!res.ok) return '';
     const bio = String(res.result?.bio || '').trim();
-    await cachedKvPutJson(key, bio, { expirationTtl: 3600 }, 1800000);
+    await cachedKvPutJson(key, bio, 1800000, { expirationTtl: 3600 });
     return bio;
   } catch (e) {
-    console.log(JSON.stringify({ error: 'getUserBio-failed', userId, message: e.message }));
+    console.error(JSON.stringify({ error: 'getUserBio-failed', userId, message: e.message }));
     return '';
   }
 }
@@ -136,31 +135,7 @@ export async function findBlockedKeyword(message, config = null, extraText = '')
   if (!rawContent) return null;
 
   const normalized = normalizeMessageText(rawContent);
-  const lowerNormalized = normalized.toLowerCase();
-  const rules = await getKeywordRules();
-
-  for (const rule of rules) {
-    if (rule.isRegex && rule.regex) {
-      const match = normalized.match(rule.regex);
-      if (match) {
-        return {
-          matched: true,
-          rule: rule.raw,
-          snippet: match[0],
-        };
-      }
-    } else if (rule.text) {
-      if (lowerNormalized.includes(rule.text)) {
-        return {
-          matched: true,
-          rule: rule.raw,
-          snippet: rule.raw,
-        };
-      }
-    }
-  }
-
-  return null;
+  return matchKeywordRules(normalized, await getKeywordRules());
 }
 
 export async function recordKeywordViolation(message, keyword) {

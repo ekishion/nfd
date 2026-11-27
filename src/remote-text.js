@@ -1,5 +1,5 @@
 // ==============================================================================
-// src/remote-text.js - Remote Customized Text (可选功能模块)
+// src/remote-text.js - 远程自定义文案（可选功能模块）
 // /start 欢迎语与交易安全提醒支持通过远程 URL 覆盖默认文案；
 // ENV_START_MESSAGE_URL / ENV_NOTIFICATION_URL 均未配置时由 build.js 裁剪
 // ==============================================================================
@@ -20,7 +20,7 @@ export async function fetchTextOrDefault(url, fallback) {
     }
     return fallback;
   } catch (error) {
-    console.log(JSON.stringify({ error: 'fetch-text-failed', url, message: error.message }));
+    console.error(JSON.stringify({ error: 'fetch-text-failed', url, message: error.message }));
     return fallback;
   }
 }

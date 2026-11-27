@@ -1,8 +1,8 @@
 // ==============================================================================
-// src/admin.js - Admin Commands, Callback Query Router & Guest Management
+// src/admin.js - 管理指令、回调按钮路由与客人管理
 // ==============================================================================
 
-import { getAdminUid, getCommandWarningCooldownMs, getTimezone, asArray } from './config.js';
+import { getAdminUid, getCommandWarningCooldownMs, asArray } from './config.js';
 import { invalidateMemoryCache } from './memory-cache.js';
 import {
   kvGetJson,
@@ -10,7 +10,6 @@ import {
   cachedKvGetJson,
   cachedKvPutJson,
   incrementStat,
-  getStatCount,
   sendCooldownPlainText,
   syncRemoteKeywordRules,
   getGuestTag,
@@ -21,8 +20,9 @@ import {
   deleteQuickReply,
   listQuickReplies,
   updateRuntimeConfig,
+  collectDailyStats,
   cleanKvData,
-  KV_TYPE_NAMES,
+  formatCleanKvResult,
 } from './cache.js';
 import {
   sendMarkdown,
@@ -40,8 +40,7 @@ import {
   guestProfileKeyboard,
   revokeReplyKeyboard,
   resolveTargetGuestId,
-  getStatDateKey,
-  utcDateKey,
+  cleanKvKeyboard,
 } from './format.js';
 import { isUserBlocked, setUserBlocked, getKeywordRules } from './moderation.js';
 import { getMappedGuestId } from './pipeline.js';
@@ -80,11 +79,21 @@ function getReplyContext(message) {
     },
     ...(threadId ? { message_thread_id: threadId } : {}),
   };
-  return { chatId, threadId, extra };
+  return { chatId, extra };
+}
+
+// 记录最近一次转达，供「撤回最近回复」按钮使用
+async function rememberAdminReply(guestChatId, message, sentMessageId) {
+  return kvPutJson(`last-reply-${guestChatId}`, {
+    chatId: String(guestChatId),
+    messageId: sentMessageId,
+    adminMessageId: message.message_id,
+    createdAt: Date.now(),
+  });
 }
 
 export async function handleAdminMessage(message, command) {
-  const { chatId, threadId, extra } = getReplyContext(message);
+  const { chatId, extra } = getReplyContext(message);
   if (!chatId) return;
 
   if (command === '/help') return sendAdminHelp(chatId, extra);
@@ -125,12 +134,7 @@ export async function handleAdminMessage(message, command) {
 
   if (copied.ok) {
     await incrementStat('admin-replied');
-    await kvPutJson(`last-reply-${guestChatId}`, {
-      chatId: String(guestChatId),
-      messageId: copied.result.message_id,
-      adminMessageId: message.message_id,
-      createdAt: Date.now(),
-    });
+    await rememberAdminReply(guestChatId, message, copied.result.message_id);
     await clearRepliedPrompt(message);
     return sendMarkdown(chatId, escapeMarkdown(`人偶已经转达给 UID:${guestChatId} 了喵`), {
       ...extra,
@@ -177,6 +181,31 @@ export async function extractGuestIdFromCallback(callbackQuery) {
   return getMappedGuestId(callbackQuery?.message);
 }
 
+// 回调前置：解析目标客人，失败时弹提示并返回 null
+async function resolveGuestIdOrToast(callbackQuery, notice = '找不到这条留言对应的客人喵。') {
+  const guestChatId = await extractGuestIdFromCallback(callbackQuery);
+  if (guestChatId) return guestChatId;
+  await answerCallbackQuery({
+    callback_query_id: callbackQuery.id,
+    text: notice,
+    show_alert: true,
+  });
+  return null;
+}
+
+// 屏蔽类操作的共用核心：改状态并返回统一文案（命令与面板按钮共用）
+export async function applyBlockAction(action, guestChatId) {
+  if (action === 'checkblock') {
+    const blocked = await isUserBlocked(guestChatId);
+    return `UID:${guestChatId} 当前状态：${blocked ? '已静音' : '正常'}`;
+  }
+  const blocked = action === 'block';
+  await setUserBlocked(guestChatId, blocked);
+  return blocked
+    ? `已将 UID:${guestChatId} 放入静音抽屉喵`
+    : `已将 UID:${guestChatId} 从静音抽屉取出喵`;
+}
+
 export async function onCallbackQuery(callbackQuery) {
   const fromId = String(callbackQuery.from?.id || '');
   const adminUid = getAdminUid();
@@ -200,14 +229,8 @@ export async function onCallbackQuery(callbackQuery) {
   }
 
   if (data === 'reply' || data.startsWith('reply:')) {
-    const guestChatId = await extractGuestIdFromCallback(callbackQuery);
-    if (!guestChatId) {
-      return answerCallbackQuery({
-        callback_query_id: callbackQuery.id,
-        text: '找不到对应的客人喵，请直接回复原留言。',
-        show_alert: true,
-      });
-    }
+    const guestChatId = await resolveGuestIdOrToast(callbackQuery, '找不到对应的客人喵，请直接回复原留言。');
+    if (!guestChatId) return;
     const prompt = await sendMarkdown(
       chatId,
       `请回复这条消息，人偶会转达给 UID:${guestChatId} 喵。`,
@@ -221,19 +244,13 @@ export async function onCallbackQuery(callbackQuery) {
     }
     return answerCallbackQuery({
       callback_query_id: callbackQuery.id,
-      text: '已生成回复输入框，请回复那条提示消息喵。',
+      text: '提示消息已发出，直接回复它就能转达喵。',
     });
   }
 
   if (data === 'info' || data.startsWith('info:')) {
-    const guestChatId = await extractGuestIdFromCallback(callbackQuery);
-    if (!guestChatId) {
-      return answerCallbackQuery({
-        callback_query_id: callbackQuery.id,
-        text: '找不到这条留言对应的客人喵。',
-        show_alert: true,
-      });
-    }
+    const guestChatId = await resolveGuestIdOrToast(callbackQuery);
+    if (!guestChatId) return;
     await sendUserProfileCard(chatId, guestChatId, extra);
     return answerCallbackQuery({ callback_query_id: callbackQuery.id });
   }
@@ -243,50 +260,27 @@ export async function onCallbackQuery(callbackQuery) {
     data === 'unblock' || data.startsWith('unblock:') ||
     data === 'checkblock' || data.startsWith('checkblock:')
   ) {
-    const guestChatId = await extractGuestIdFromCallback(callbackQuery);
-    if (!guestChatId) {
-      return answerCallbackQuery({
-        callback_query_id: callbackQuery.id,
-        text: '找不到对应的客人喵。',
-        show_alert: true,
-      });
-    }
+    const guestChatId = await resolveGuestIdOrToast(callbackQuery);
+    if (!guestChatId) return;
     const action = data.split(':')[0];
-    if (action === 'block') {
-      await setUserBlocked(guestChatId, true);
-      await answerCallbackQuery({
-        callback_query_id: callbackQuery.id,
-        text: `已将 UID:${guestChatId} 放入静音抽屉。`,
-      });
-      return sendMarkdown(chatId, escapeMarkdown(`已将 UID:${guestChatId} 放入静音抽屉喵`), extra);
-    }
-    if (action === 'unblock') {
-      await setUserBlocked(guestChatId, false);
-      await answerCallbackQuery({
-        callback_query_id: callbackQuery.id,
-        text: `已将 UID:${guestChatId} 从静音抽屉取出。`,
-      });
-      return sendMarkdown(chatId, escapeMarkdown(`已将 UID:${guestChatId} 从静音抽屉取出喵`));
-    }
+    const note = await applyBlockAction(action, guestChatId);
     if (action === 'checkblock') {
-      const blocked = await isUserBlocked(guestChatId);
       return answerCallbackQuery({
         callback_query_id: callbackQuery.id,
-        text: `UID:${guestChatId} 当前状态：${blocked ? '已静音' : '正常'}`,
+        text: note,
         show_alert: true,
       });
     }
+    await sendMarkdown(chatId, escapeMarkdown(note), extra);
+    return answerCallbackQuery({
+      callback_query_id: callbackQuery.id,
+      text: note,
+    });
   }
 
   if (data === 'revoke:last' || data.startsWith('revoke:last:')) {
-    const guestChatId = await extractGuestIdFromCallback(callbackQuery);
-    if (!guestChatId) {
-      return answerCallbackQuery({
-        callback_query_id: callbackQuery.id,
-        text: '找不到对应的客人喵。',
-        show_alert: true,
-      });
-    }
+    const guestChatId = await resolveGuestIdOrToast(callbackQuery);
+    if (!guestChatId) return;
     const lastReply = await kvGetJson(`last-reply-${guestChatId}`, null);
     if (!lastReply || !lastReply.messageId) {
       return answerCallbackQuery({
@@ -337,40 +331,30 @@ export async function onCallbackQuery(callbackQuery) {
   return answerCallbackQuery({ callback_query_id: callbackQuery.id });
 }
 
-export async function handleBlock(message) {
+// /block、/unblock、/checkblock 共用流程：解析目标 → 执行 → 回执
+async function runBlockCommand(message, action) {
   const { chatId, extra } = getReplyContext(message);
   if (!chatId) return;
 
   const mappedGuestId = await getMappedGuestId(message);
   const guestChatId = resolveTargetGuestId(message, mappedGuestId);
-  if (!guestChatId) return sendAdminHelp(chatId, extra, '用法：回复一条客人的留言发送 /block，或直接发送 `/block 用户ID`。');
+  if (!guestChatId) {
+    return sendAdminHelp(chatId, extra, `用法：回复一条客人的留言发送 /${action}，或直接发送 \`/${action} 用户ID\`。`);
+  }
 
-  await setUserBlocked(guestChatId, true);
-  return sendMarkdown(chatId, escapeMarkdown(`已将 UID:${guestChatId} 放入静音抽屉喵`), extra);
+  return sendMarkdown(chatId, escapeMarkdown(await applyBlockAction(action, guestChatId)), extra);
+}
+
+export async function handleBlock(message) {
+  return runBlockCommand(message, 'block');
 }
 
 export async function handleUnBlock(message) {
-  const { chatId, extra } = getReplyContext(message);
-  if (!chatId) return;
-
-  const mappedGuestId = await getMappedGuestId(message);
-  const guestChatId = resolveTargetGuestId(message, mappedGuestId);
-  if (!guestChatId) return sendAdminHelp(chatId, extra, '用法：回复一条客人的留言发送 /unblock，或直接发送 `/unblock 用户ID`。');
-
-  await setUserBlocked(guestChatId, false);
-  return sendMarkdown(chatId, escapeMarkdown(`已将 UID:${guestChatId} 从静音抽屉取出喵`), extra);
+  return runBlockCommand(message, 'unblock');
 }
 
 export async function checkBlock(message) {
-  const { chatId, extra } = getReplyContext(message);
-  if (!chatId) return;
-
-  const mappedGuestId = await getMappedGuestId(message);
-  const guestChatId = resolveTargetGuestId(message, mappedGuestId);
-  if (!guestChatId) return sendAdminHelp(chatId, extra, '用法：回复一条客人的留言发送 /checkblock，或直接发送 `/checkblock 用户ID`。');
-
-  const blocked = await isUserBlocked(guestChatId);
-  return sendMarkdown(chatId, escapeMarkdown(`UID:${guestChatId} ${blocked ? '正在静音抽屉里' : '可以正常留言'}`), extra);
+  return runBlockCommand(message, 'checkblock');
 }
 
 export async function handleQuickReply(message) {
@@ -395,12 +379,7 @@ export async function handleQuickReply(message) {
   const sent = await sendPlainText(mappedGuestId, quickText);
   if (sent.ok) {
     await incrementStat('admin-replied');
-    await kvPutJson(`last-reply-${mappedGuestId}`, {
-      chatId: String(mappedGuestId),
-      messageId: sent.result.message_id,
-      adminMessageId: message.message_id,
-      createdAt: Date.now(),
-    });
+    await rememberAdminReply(mappedGuestId, message, sent.result.message_id);
     return sendMarkdown(chatId, escapeMarkdown(`已通过快捷短语「${args}」转达给 UID:${mappedGuestId} 喵`), {
       ...extra,
       reply_markup: revokeReplyKeyboard(mappedGuestId, sent.result.message_id),
@@ -544,46 +523,26 @@ export async function handleCleanKv(message) {
       '• `/clearkv stats` \\- 清理历史与今日运行统计',
       '• `/clearkv profiles` \\- 清理客人建档资料与备注标签',
       '• `/clearkv maps` \\- 清理消息映射历史',
-      '• `/clearkv all confirm` \\- ⚠️ 清空全部 KV 数据（需附带 confirm）',
+      '• `/clearkv topics` \\- 清理论坛话题映射',
+      '• `/clearkv blocklist` \\- 清空静音名单',
+      '• `/clearkv all confirm` \\- 清空全部 KV 数据（需附带 confirm）',
       '',
       '_也可直接点击下方按钮进行清理：_',
     ];
-    const keyboard = {
-      inline_keyboard: [
-        [
-          { text: '清理临时缓存', callback_data: 'setting:clean:cache' },
-          { text: '清理运行统计', callback_data: 'setting:clean:stats' },
-        ],
-        [
-          { text: '清理访客画像', callback_data: 'setting:clean:profiles' },
-          { text: '清理消息映射', callback_data: 'setting:clean:maps' },
-        ],
-        [
-          { text: '⚠️ 清空全部 KV', callback_data: 'setting:clean:all_confirm' },
-        ],
-      ],
-    };
-    return sendMarkdown(chatId, lines.join('\n'), { ...extra, reply_markup: keyboard });
+    return sendMarkdown(chatId, lines.join('\n'), { ...extra, reply_markup: cleanKvKeyboard() });
   }
 
   const [type, confirm] = rawArgs.split(/\s+/);
   if (!validTypes.includes(type)) {
-    return sendMarkdown(chatId, '无效的清理类型喵。可用类型：`cache`、`stats`、`profiles`、`maps`、`all`。', extra);
+    return sendMarkdown(chatId, '无效的清理类型喵。可用类型：`cache`、`stats`、`profiles`、`maps`、`topics`、`blocklist`、`all`。', extra);
   }
 
   if (type === 'all' && confirm !== 'confirm') {
-    return sendMarkdown(chatId, '⚠️ 清空全部 KV 数据不可逆！请使用 `/clearkv all confirm` 确认执行喵。', extra);
+    return sendMarkdown(chatId, '清空全部 KV 数据不可逆！请使用 `/clearkv all confirm` 确认执行喵。', extra);
   }
 
   const result = await cleanKvData(type);
-  if (!result.ok) {
-    const msg = result.error === 'no-kv' ? '未检测到远程 KV 数据库绑定（nfd），无需清理喵。' : '清理失败喵。';
-    return sendMarkdown(chatId, msg, extra);
-  }
-
-  const name = KV_TYPE_NAMES[type] || type;
-  const replyText = result.count > 0 ? `已成功清理 ${result.count} 条${name}喵！` : `当前没有需要清理的${name}喵。`;
-  return sendMarkdown(chatId, escapeMarkdown(replyText), extra);
+  return sendMarkdown(chatId, escapeMarkdown(formatCleanKvResult(type, result)), extra);
 }
 
 export async function sendAdminHelp(chatId, extra = {}, prefix = '') {
@@ -612,41 +571,22 @@ export async function sendAdminHelp(chatId, extra = {}, prefix = '') {
 }
 
 export async function sendStats(chatId, extra = {}) {
-  const dateKey = getStatDateKey(new Date(), getTimezone());
-
-  const [
-    guestMessages,
-    adminReplies,
-    blockedUsers,
-    keywordBlocked,
-    autoBlocked,
-    noUsernameBlocked,
-    noPhotoBlocked,
-    executableBlocked,
-    commandWarnings,
-  ] = await Promise.all([
-    getStatCount('guest-message', dateKey),
-    getStatCount('admin-replied', dateKey),
-    getStatCount('blocked-user-message', dateKey),
-    getStatCount('keyword-blocked', dateKey),
-    getStatCount('keyword-auto-blocked', dateKey),
-    getStatCount('no-username-blocked', dateKey),
-    getStatCount('no-photo-blocked', dateKey),
-    getStatCount('executable-blocked', dateKey),
-    getStatCount('guest-command-warning', dateKey),
-  ]);
+  const { dateKey, ...stats } = await collectDailyStats();
 
   const lines = [
     `*人偶今日运行统计* \\(${escapeMarkdown(dateKey)}\\)`,
-    mdLine('收到客人留言', guestMessages),
-    mdLine('管理人已回信', adminReplies),
-    mdLine('静音名单拦截', blockedUsers),
-    mdLine('敏感词规则拦截', keywordBlocked),
-    mdLine('敏感词自动拉黑', autoBlocked),
-    mdLine('无用户名拦截', noUsernameBlocked),
-    mdLine('无头像拦截', noPhotoBlocked),
-    mdLine('危险文件拦截', executableBlocked),
-    mdLine('误触指令提醒', commandWarnings),
+    mdLine('收到客人留言', stats['guest-message']),
+    mdLine('管理人已回信', stats['admin-replied']),
+    mdLine('静音名单拦截', stats['blocked-user-message']),
+    mdLine('敏感词规则拦截', stats['keyword-blocked']),
+    mdLine('敏感词自动拉黑', stats['keyword-auto-blocked']),
+    mdLine('无用户名拦截', stats['no-username-blocked']),
+    mdLine('无头像拦截', stats['no-photo-blocked']),
+    mdLine('无简介拦截', stats['no-bio-blocked']),
+    mdLine('简介外链拦截', stats['bio-links-blocked']),
+    mdLine('危险文件拦截', stats['executable-blocked']),
+    mdLine('频控静音触发', stats['flood-blocked']),
+    mdLine('误触指令提醒', stats['guest-command-warning']),
   ];
 
   return sendMarkdown(chatId, lines.join('\n'), extra);
@@ -687,7 +627,7 @@ export async function addKeyword(message) {
   }
 
   const updated = [...current, rawArg];
-  await cachedKvPutJson('keyword-rules', updated, {}, 3600000);
+  await cachedKvPutJson('keyword-rules', updated, 3600000);
   invalidateMemoryCache('merged-keyword-rules');
   return sendMarkdown(chatId, escapeMarkdown(`已成功添加拦截规则「${rawArg}」喵！`), extra);
 }
@@ -708,7 +648,7 @@ export async function deleteKeyword(message) {
   }
 
   current.splice(index, 1);
-  await cachedKvPutJson('keyword-rules', current, {}, 3600000);
+  await cachedKvPutJson('keyword-rules', current, 3600000);
   invalidateMemoryCache('merged-keyword-rules');
   return sendMarkdown(chatId, escapeMarkdown(`已将规则「${rawArg}」从清单中移除喵`), extra);
 }

@@ -1,9 +1,9 @@
 // ==============================================================================
-// src/notifiers/index.js - Central Outbound Notification Dispatcher
-// Aggregates sub-adapters from ./notifiers/*.js (PushDeer & ServerChan)
+// src/notifiers/index.js - 外部通知统一分发器
+// 聚合 ./notifiers/*.js 子适配器（PushDeer 与 ServerChan）
 // ==============================================================================
 
-import { getNotifyChannelsOnAlertOnly } from '../config.js';
+import { getNotifyChannelsOnAlertOnly, getTimezone } from '../config.js';
 import { buildNotificationContent } from './base.js';
 import { pushdeerAdapter } from './pushdeer.js';
 import { serverchanAdapter } from './serverchan.js';
@@ -20,11 +20,7 @@ if (typeof serverchanAdapter !== 'undefined' && serverchanAdapter) {
 
 export { buildNotificationContent };
 
-/**
- * Unified Dispatcher: Dispatches to all enabled adapters concurrently
- * @param {'guest_message' | 'security_alert'} event
- * @param {object} payload
- */
+// 统一分发：并发推送到所有已启用的适配器
 export async function dispatchNotification(event, payload = {}) {
   try {
     const onAlertOnly = getNotifyChannelsOnAlertOnly();
@@ -37,18 +33,18 @@ export async function dispatchNotification(event, payload = {}) {
       return;
     }
 
-    const notice = buildNotificationContent(event, payload);
+    const notice = buildNotificationContent(event, payload, getTimezone());
 
     const tasks = enabledAdapters.map(async ([key, provider]) => {
       try {
         await provider.send(notice);
       } catch (err) {
-        console.log(JSON.stringify({ error: 'notify-provider-failed', provider: key, message: err.message }));
+        console.error(JSON.stringify({ error: 'notify-provider-failed', provider: key, message: err.message }));
       }
     });
 
     await Promise.allSettled(tasks);
   } catch (err) {
-    console.log(JSON.stringify({ error: 'dispatch-notification-failed', message: err.message }));
+    console.error(JSON.stringify({ error: 'dispatch-notification-failed', message: err.message }));
   }
 }

@@ -1,5 +1,5 @@
 // ==============================================================================
-// src/memory-cache.js - Isolate-level Memory TTL Cache & Update De-duplication
+// src/memory-cache.js - isolate 级内存 TTL 缓存与更新去重
 // ==============================================================================
 
 export const memoryCache = new Map();

@@ -21,6 +21,7 @@ import {
   formatGuestProfile,
   normalizeMessageText,
   parseKeywordRule,
+  matchKeywordRules,
   MAX_KEYWORD_RULE_LENGTH,
   getStatDateKey,
   utcDateKey,
@@ -94,29 +95,14 @@ done('Memory Cache TTL and pruning behave as expected');
 
 // ------------------------------------------------------------------------------
 // 5. Keyword Matching & Batch Moderation
-// normalize/parse 用真实实现，循环镜像 moderation.js findBlockedKeyword
+// 直接测试 format.js 的真实匹配实现（moderation.js findBlockedKeyword 亦复用）
 // ------------------------------------------------------------------------------
-function matchRules(rawText, ruleStrings) {
-  const normalized = normalizeMessageText(rawText);
-  const lowerNormalized = normalized.toLowerCase();
-  const rules = ruleStrings.map(parseKeywordRule).filter(Boolean);
-  for (const rule of rules) {
-    if (rule.isRegex && rule.regex) {
-      const m = normalized.match(rule.regex);
-      if (m) return { matched: true, rule: rule.raw, snippet: m[0] };
-    } else if (rule.text) {
-      if (lowerNormalized.includes(rule.text)) {
-        return { matched: true, rule: rule.raw, snippet: rule.raw };
-      }
-    }
-  }
-  return null;
-}
-
 const blockedKeywords = ['换汇', '收u', 'usdt', '代充'];
-assert.strictEqual(matchRules('你好我想换汇', blockedKeywords).rule, '换汇');
-assert.strictEqual(matchRules('出USDT啦', blockedKeywords).rule, 'usdt');
-assert.strictEqual(matchRules('请问服务器怎么续费', blockedKeywords), null);
+const blockedRules = blockedKeywords.map(parseKeywordRule).filter(Boolean);
+
+assert.strictEqual(matchKeywordRules(normalizeMessageText('你好我想换汇'), blockedRules).rule, '换汇');
+assert.strictEqual(matchKeywordRules(normalizeMessageText('出USDT啦'), blockedRules).rule, 'usdt');
+assert.strictEqual(matchKeywordRules(normalizeMessageText('请问服务器怎么续费'), blockedRules), null);
 
 // 批量审查：一条命中即拦截整批
 const batch = [
@@ -125,7 +111,7 @@ const batch = [
 ];
 let foundViolation = null;
 for (const msg of batch) {
-  const hit = matchRules(msg.text, blockedKeywords);
+  const hit = matchKeywordRules(normalizeMessageText(msg.text), blockedRules);
   if (hit) {
     foundViolation = hit;
     break;
@@ -159,28 +145,29 @@ const fullWidthText = '我的ｖｘ是：ｔｅｓｔ１２３';
 assert.strictEqual(normalizeMessageText(fullWidthText), '我的vx是:test123');
 
 // 7.3 Regex rule matching & snippet capture
-const testRules = [
+const testRulesRaw = [
   '/(?:vx|微信|v信)\\s*[:：号]?\\s*[a-zA-Z0-9_-]{5,}/i',
   '/t\\.me\\/(?:joinchat|\\+[a-zA-Z0-9_-]+)/i',
   '代充',
   '/[invalid(regex/i',
 ];
+const testRules = testRulesRaw.map(parseKeywordRule).filter(Boolean);
 
-const res1 = matchRules('快加我 微信: my_wechat_001 咨询业务', testRules);
+const res1 = matchKeywordRules(normalizeMessageText('快加我 微信: my_wechat_001 咨询业务'), testRules);
 assert.strictEqual(res1.matched, true);
 assert.strictEqual(res1.snippet, '微信: my_wechat_001');
 
-const res2 = matchRules('欢迎加入电报群：https://t.me/+abc_XYZ123 点击链接', testRules);
+const res2 = matchKeywordRules(normalizeMessageText('欢迎加入电报群：https://t.me/+abc_XYZ123 点击链接'), testRules);
 assert.strictEqual(res2.matched, true);
 assert.strictEqual(res2.snippet, 't.me/+abc_XYZ123');
 
-const res3 = matchRules('需要点卡代充请联系', testRules);
+const res3 = matchKeywordRules(normalizeMessageText('需要点卡代充请联系'), testRules);
 assert.strictEqual(res3.matched, true);
 assert.strictEqual(res3.rule, '代充');
 
 // 7.4 Anti-evasion combination (zero-width + full-width + spacing + regex)
 const evasionText = '联系\u200Bｖ\u200Bｘ\u3000：\u200B \u200Fvip_88888 抢购';
-const resEvasion = matchRules(evasionText, testRules);
+const resEvasion = matchKeywordRules(normalizeMessageText(evasionText), testRules);
 assert.strictEqual(resEvasion.matched, true);
 assert.strictEqual(resEvasion.snippet, 'vx : vip_88888');
 
@@ -253,8 +240,8 @@ const alertNotice = buildNotificationContent('security_alert', {
   detail: '代充',
 });
 assert.strictEqual(alertNotice.title, '[NFD 拦截报警] 敏感关键词');
-assert.strictEqual(alertNotice.summary, '敏感关键词: 张三');
-assert.ok(alertNotice.content.includes('123456'));
+assert.ok(alertNotice.markdown.includes('123456'));
+assert.deepStrictEqual(Object.keys(alertNotice).sort(), ['markdown', 'title']);
 
 const guestNotice = buildNotificationContent('guest_message', {
   senderName: '李四',
@@ -263,7 +250,8 @@ const guestNotice = buildNotificationContent('guest_message', {
   text: '你好，请问有什么优惠吗？',
 });
 assert.strictEqual(guestNotice.title, '[NFD 客人新留言] 来自 李四');
-assert.ok(guestNotice.summary.includes('3条'));
+assert.ok(guestNotice.markdown.includes('收到新留言'));
+assert.ok(guestNotice.markdown.includes('3'));
 done('Multi-channel push notification content verified');
 
 // ------------------------------------------------------------------------------
@@ -306,7 +294,7 @@ done('Sender nickname, username and profile keyword screening verified');
 const kbWithGuest = adminMessageKeyboard('5544332211');
 assert.strictEqual(kbWithGuest.inline_keyboard.length, 3);
 assert.deepStrictEqual(kbWithGuest.inline_keyboard[2][0], {
-  text: '📋 复制客人 UID',
+  text: '复制客人 UID',
   copy_text: { text: '5544332211' },
 });
 

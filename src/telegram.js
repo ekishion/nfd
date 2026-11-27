@@ -1,5 +1,5 @@
 // ==============================================================================
-// src/telegram.js - Telegram API Client & High-level Send Helpers
+// src/telegram.js - Telegram API 客户端与高层发送封装
 // 纯文本格式化 / 键盘构建等无副作用工具见 ./format.js
 // ==============================================================================
 
@@ -27,16 +27,16 @@ export async function requestTelegram(methodName, body = {}) {
     // 批量转达容易撞到 Telegram 频控，短等待（≤5s）后重试一次，避免消息漏转
     const retryAfter = Number(data.parameters?.retry_after || 0);
     if (!data.ok && data.error_code === 429 && retryAfter > 0 && retryAfter <= 5) {
-      console.log(JSON.stringify({ methodName, warning: 'telegram-429-retry', retryAfter }));
+      console.warn(JSON.stringify({ methodName, warning: 'telegram-429-retry', retryAfter }));
       await sleep(retryAfter * 1000 + 250);
       data = await post(methodName, body);
     }
     if (!data.ok) {
-      console.log(JSON.stringify({ methodName, error: data.description, body }));
+      console.error(JSON.stringify({ methodName, error: data.description, body }));
     }
     return data;
   } catch (error) {
-    console.log(JSON.stringify({ methodName, error: error.message, body }));
+    console.error(JSON.stringify({ methodName, error: error.message, body }));
     return { ok: false, description: error.message };
   }
 }

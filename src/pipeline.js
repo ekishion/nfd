@@ -1,5 +1,5 @@
 // ==============================================================================
-// src/pipeline.js - Message Buffering, Delayed Aggregation & Batch Forwarding
+// src/pipeline.js - 消息缓冲、延迟聚合与批量转达
 // ==============================================================================
 
 import {
@@ -127,21 +127,21 @@ export async function handleGuestMessage(message) {
   const config = await getRuntimeConfig();
   const warningCooldown = getCommandWarningCooldownMs();
 
-  // Parallelize analytics, profile update and user check
+  // 建档、统计与用户检查互不依赖，并行执行
   const needsBio = Boolean(config.screen_bio !== false || config.req_bio || config.block_bio_links);
   const [isBlocked, userBio] = await Promise.all([
     isUserBlocked(senderKey),
-    needsBio ? getUserBio(senderKey).catch(() => '') : Promise.resolve(''),
-    incrementStat('guest-message').catch(() => {}),
+    needsBio ? getUserBio(senderKey) : Promise.resolve(''),
+    incrementStat('guest-message'),
   ]);
-  trackGuestProfile(message, senderKey, { bio: userBio }).catch(() => {});
+  trackGuestProfile(message, senderKey, { bio: userBio });
 
   if (isBlocked) {
-    await incrementStat('blocked-user-message').catch(() => {});
+    await incrementStat('blocked-user-message');
     return sendCooldownPlainText(sourceChatId, `blocked-notice-${senderKey}`, '这里暂时不能继续留言了喵。', warningCooldown);
   }
 
-  // Anti-Flood / Rate Limiting
+  // 防刷屏频控
   const floodCheck = await checkFloodLimit(senderKey, config);
   if (floodCheck.blocked) {
     await dispatchNotification('security_alert', {
@@ -158,9 +158,9 @@ export async function handleGuestMessage(message) {
     );
   }
 
-  // Dangerous document filter
+  // 危险文件拦截
   if (config.block_executables && isDangerousDocument(message)) {
-    await incrementStat('executable-blocked').catch(() => {});
+    await incrementStat('executable-blocked');
     await dispatchNotification('security_alert', {
       reason: '危险可执行文件拦截',
       senderId: senderKey,
@@ -176,7 +176,7 @@ export async function handleGuestMessage(message) {
   }
 
   if (config.req_username && !message.from?.username) {
-    await incrementStat('no-username-blocked').catch(() => {});
+    await incrementStat('no-username-blocked');
     return sendCooldownPlainText(
       sourceChatId,
       `no-username-${senderKey}`,
@@ -188,7 +188,7 @@ export async function handleGuestMessage(message) {
   if (config.req_photo) {
     const hasPhoto = await checkUserHasPhoto(senderKey);
     if (!hasPhoto) {
-      await incrementStat('no-photo-blocked').catch(() => {});
+      await incrementStat('no-photo-blocked');
       return sendCooldownPlainText(
         sourceChatId,
         `no-photo-${senderKey}`,
@@ -199,7 +199,7 @@ export async function handleGuestMessage(message) {
   }
 
   if (config.req_bio && !userBio) {
-    await incrementStat('no-bio-blocked').catch(() => {});
+    await incrementStat('no-bio-blocked');
     return sendCooldownPlainText(
       sourceChatId,
       `no-bio-${senderKey}`,
@@ -209,7 +209,7 @@ export async function handleGuestMessage(message) {
   }
 
   if (config.block_bio_links && hasBioLinks(userBio)) {
-    await incrementStat('bio-links-blocked').catch(() => {});
+    await incrementStat('bio-links-blocked');
     await dispatchNotification('security_alert', {
       reason: '个人简介包含外链拦截',
       senderId: senderKey,
@@ -309,13 +309,13 @@ export async function processGuestMessageBatch(messages, config = null) {
 
   const isBlocked = await isUserBlocked(senderKey);
   if (isBlocked) {
-    await incrementStat('blocked-user-message').catch(() => {});
+    await incrementStat('blocked-user-message');
     return;
   }
 
   let blockedResult = null;
   let violatingMessage = null;
-  const userBio = config?.screen_bio !== false ? await getUserBio(senderKey).catch(() => '') : '';
+  const userBio = config?.screen_bio !== false ? await getUserBio(senderKey) : '';
   for (const msg of messages) {
     const match = await findBlockedKeyword(msg, config, userBio);
     if (match && match.matched) {
@@ -330,7 +330,7 @@ export async function processGuestMessageBatch(messages, config = null) {
     const violation = await recordKeywordViolation(targetMsg, blockedResult.rule);
     if (config.auto_block && violation.count >= config.violation_limit) {
       await setUserBlocked(senderKey, true);
-      await incrementStat('keyword-auto-blocked').catch(() => {});
+      await incrementStat('keyword-auto-blocked');
     }
     await notifyKeywordBlocked(targetMsg, blockedResult, violation, config);
     if (config.notice_user) {
@@ -343,7 +343,7 @@ export async function processGuestMessageBatch(messages, config = null) {
   }
 
   if (!forwardChatId) {
-    console.log(JSON.stringify({ error: 'no-forward-chat-id-configured', senderKey }));
+    console.error(JSON.stringify({ error: 'no-forward-chat-id-configured', senderKey }));
     return;
   }
 

@@ -2,7 +2,7 @@
   "name": "nfd",
   "version": "1.0.0",
   "description": "No Fraud / Node Forward Bot - Cloudflare Worker Telegram Bot",
-  "main": "worker.js",
+  "main": "src/index.js",
   "type": "module",
   "scripts": {
     "build": "node build.js",
