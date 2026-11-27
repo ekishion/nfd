@@ -122,6 +122,9 @@ ${feature.stub}
 function bundle() {
   console.log('Bundling src/*.js into worker.js...');
 
+  // 构建时间戳作为版本号：Worker 检测到变化即重置 runtime-settings 与临时缓存
+  const buildVersion = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+
   const header = [
     '// ==============================================================================',
     '// NFD (No Fraud / Node Forward Bot) - Cloudflare Worker',
@@ -160,10 +163,11 @@ function bundle() {
       code = fs.readFileSync(filePath, 'utf8');
     }
 
-    // config.js 内联数据文件内容
+    // config.js 内联数据文件内容与构建版本号
     if (file === 'config.js') {
       code = code.replace(/import\s+defaultStartMessage\s+from\s+['"].*?['"];?/g, `const defaultStartMessage = ${JSON.stringify(defaultStartMsg)};`);
       code = code.replace(/import\s+defaultNotification\s+from\s+['"].*?['"];?/g, `const defaultNotification = ${JSON.stringify(defaultNotifyMsg)};`);
+      code = code.replace(/export const BUILD_VERSION = 'dev';/, `export const BUILD_VERSION = ${JSON.stringify(buildVersion)};`);
     }
 
     // 剥离全部 ES module import（含单行与多行）
@@ -185,7 +189,7 @@ function bundle() {
   const bundledCode = header + contents.join('\n\n') + '\n';
   fs.writeFileSync(OUTPUT_FILE, bundledCode, 'utf8');
 
-  console.log(`Successfully generated ${OUTPUT_FILE} (${bundledCode.length} bytes)`);
+  console.log(`Successfully generated ${OUTPUT_FILE} (${bundledCode.length} bytes, build ${buildVersion})`);
 }
 
 bundle();

@@ -7,6 +7,8 @@ import {
   ADMIN_COMMANDS,
   ADMIN_GREETING,
   DEFAULT_START_MESSAGE,
+  BUILD_VERSION,
+  getDefaultConfig,
   getSecret,
   getAdminUid,
   getForwardChatId,
@@ -14,7 +16,17 @@ import {
   getListenChatIds,
 } from './config.js';
 import { isDuplicateUpdate } from './memory-cache.js';
-import { getBotUsername } from './cache.js';
+import {
+  getBotUsername,
+  getKv,
+  kvGetText,
+  kvPutText,
+  kvPutJson,
+  kvGetJson,
+  kvDelete,
+  listAllKvKeys,
+  clearMemoryCache,
+} from './cache.js';
 import { fetchStartMessage } from './remote-text.js';
 import { requestTelegram, sendMarkdown, leaveChat } from './telegram.js';
 import { getCommand, formatStartMessage, isServiceMessage } from './format.js';
@@ -37,6 +49,40 @@ function warnMissingSecret() {
   console.warn(JSON.stringify({ warning: 'ENV_BOT_SECRET 未配置，webhook 处于无鉴权状态，任何人都可以伪造更新请求' }));
 }
 
+let kvVersionChecked = false;
+
+// 部署刷新（构建版本号变化时执行一次，每 isolate 至多检查一次）：
+// 1) runtime-settings 只保留当前配置项内的键——面板调优跨部署保留，废弃键清除
+// 2) 清理历史遗留的无过期 cd-/lastmsg- 键（此后新写入自带 TTL，自动回收）
+// 3) 清空内存缓存。画像、统计、映射、静音名单与在途延迟批次均不受影响
+async function ensureKvFresh() {
+  if (kvVersionChecked || !getKv()) return;
+  kvVersionChecked = true;
+
+  const stored = await kvGetText('build-version', '');
+  if (stored === BUILD_VERSION) return;
+
+  const settings = await kvGetJson('runtime-settings', null);
+  let keptCount = 0;
+  if (settings && typeof settings === 'object') {
+    const known = new Set(Object.keys(getDefaultConfig()));
+    const kept = {};
+    for (const [key, value] of Object.entries(settings)) {
+      if (known.has(key)) kept[key] = value;
+    }
+    keptCount = Object.keys(kept).length;
+    await kvPutJson('runtime-settings', kept);
+  }
+
+  const legacyKeys = (
+    await Promise.all([listAllKvKeys('cd-', 1000), listAllKvKeys('lastmsg-', 1000)])
+  ).flat();
+  await Promise.all(legacyKeys.map((k) => kvDelete(k)));
+  await kvPutText('build-version', BUILD_VERSION);
+  clearMemoryCache();
+  console.log(JSON.stringify({ event: 'kv-refresh-on-deploy', version: BUILD_VERSION, keptConfig: keptCount, legacyCleared: legacyKeys.length }));
+}
+
 async function leaveUnauthorizedChat(chat) {
   console.log(JSON.stringify({ event: 'auto-leave-unauthorized-chat', chatId: chat.id, chatType: chat.type || '' }));
   try {
@@ -50,6 +96,7 @@ export async function handleFetch(request, env = null, ctx = null) {
   if (env) {
     Object.assign(globalThis, env);
   }
+  await ensureKvFresh();
 
   const url = new URL(request.url);
   const secret = getSecret();
@@ -268,6 +315,7 @@ export default {
   // 定时兜底：补发因 Worker 生命周期中断而遗留的延迟批次（需在 wrangler 配置 triggers.crons）
   async scheduled(event, env, ctx) {
     if (env) Object.assign(globalThis, env);
+    await ensureKvFresh();
     const task = flushStalePendingBatches().catch((err) => {
       console.error(JSON.stringify({ error: 'flush-pending-batches-failed', message: err.message }));
     });

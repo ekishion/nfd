@@ -451,7 +451,8 @@ export async function handleNotify(message, config = null) {
 
   const lastMsgTime = Number(await kvGetText(`lastmsg-${senderKey}`, '0'));
   if (!lastMsgTime || Date.now() - lastMsgTime > NOTIFY_INTERVAL) {
-    await kvPutText(`lastmsg-${senderKey}`, String(Date.now()));
+    // 提醒节流键自带过期（覆盖提醒间隔余量），避免无限累积
+    await kvPutText(`lastmsg-${senderKey}`, String(Date.now()), { expirationTtl: 25 * 3600 });
     const notification = await fetchNotificationText(DEFAULT_NOTIFICATION);
     return sendMarkdown(alertChatId, notification, extra);
   }

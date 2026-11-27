@@ -249,7 +249,8 @@ export async function checkCooldown(key, cooldownMs) {
   }
 
   setMemoryCache(cooldownKey, now, cooldownMs);
-  await kvPutText(cooldownKey, String(now));
+  // 冷却键自带过期时间（覆盖冷却窗口），避免长期运行下无限累积
+  await kvPutText(cooldownKey, String(now), { expirationTtl: Math.max(60, Math.ceil(cooldownMs / 1000)) });
   return true;
 }
 

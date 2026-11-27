@@ -5,6 +5,10 @@
 import defaultStartMessage from '../data/startMessage.md';
 import defaultNotification from '../data/notification.txt';
 
+// 构建版本号：build.js 打包时替换为构建时间戳，Worker 检测到变化即在首个请求重置
+// runtime-settings 与临时缓存（见 index.js ensureKvFresh）；wrangler 直接部署 src 时为 'dev'
+export const BUILD_VERSION = 'dev';
+
 export const WEBHOOK = '/endpoint';
 export const PARSE_MODE = 'MarkdownV2';
 export const NOTIFY_INTERVAL = 3600 * 1000;
