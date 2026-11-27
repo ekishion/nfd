@@ -58,6 +58,15 @@ export async function editMessageText(msg = {}) {
   return data;
 }
 
+// 仅刷新内联键盘：状态化按钮点击后原地更新，无变化时同样按成功处理
+export async function editMessageReplyMarkup(msg = {}) {
+  const data = await requestTelegram('editMessageReplyMarkup', msg);
+  if (!data.ok && isMessageNotModified(data.description)) {
+    return { ok: true, result: true };
+  }
+  return data;
+}
+
 export function copyMessage(msg = {}) {
   return requestTelegram('copyMessage', msg);
 }

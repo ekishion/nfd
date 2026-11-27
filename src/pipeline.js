@@ -63,6 +63,15 @@ export async function rememberMessageMap(adminMessageId, guestChatId) {
   });
 }
 
+// 记录携带管理键盘的转达消息，供指令改状态后联动刷新键盘（见 admin.js refreshGuestKeyboard）
+export async function rememberKeyboardMessage(senderKey, chatId, messageId) {
+  const record = { chatId: String(chatId), messageId };
+  setMemoryCache(`kb-msg-${senderKey}`, record, 3600000);
+  return kvPutJson(`kb-msg-${senderKey}`, record, {
+    expirationTtl: MESSAGE_MAP_TTL,
+  });
+}
+
 export async function getMappedGuestId(adminMessage) {
   if (!adminMessage) return null;
 
@@ -350,7 +359,7 @@ export async function processGuestMessageBatch(messages, config = null) {
     const isLast = i === messages.length - 1;
     const extra = {
       ...threadParam,
-      ...(isLast ? { reply_markup: adminMessageKeyboard(senderKey) } : {}),
+      ...(isLast ? { reply_markup: adminMessageKeyboard(senderKey, isBlocked) } : {}),
     };
 
     const copyReq = await copyMessage({
@@ -364,6 +373,10 @@ export async function processGuestMessageBatch(messages, config = null) {
       deliveredAny = true;
       if (copyReq.result?.message_id && copyReq.result.message_id > 0) {
         await rememberMessageMap(copyReq.result.message_id, senderKey);
+        // 最后一条带管理键盘，记录位置供联动刷新
+        if (isLast) {
+          await rememberKeyboardMessage(senderKey, forwardChatId, copyReq.result.message_id);
+        }
       }
       continue;
     }
@@ -379,6 +392,9 @@ export async function processGuestMessageBatch(messages, config = null) {
       deliveredAny = true;
       if (forwardReq.result?.message_id && forwardReq.result.message_id > 0) {
         await rememberMessageMap(forwardReq.result.message_id, senderKey);
+        if (isLast) {
+          await rememberKeyboardMessage(senderKey, forwardChatId, forwardReq.result.message_id);
+        }
       }
       continue;
     }

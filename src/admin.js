@@ -31,6 +31,8 @@ import {
   copyMessage,
   deleteMessage,
   answerCallbackQuery,
+  editMessageReplyMarkup,
+  editMessageText,
 } from './telegram.js';
 import {
   escapeMarkdown,
@@ -42,6 +44,7 @@ import {
   revokeReplyKeyboard,
   resolveTargetGuestId,
   cleanKvKeyboard,
+  adminMessageKeyboard,
 } from './format.js';
 import { isUserBlocked, setUserBlocked, getKeywordRules } from './moderation.js';
 import { getMappedGuestId } from './pipeline.js';
@@ -257,6 +260,40 @@ export async function onCallbackQuery(callbackQuery) {
     return answerCallbackQuery({ callback_query_id: callbackQuery.id });
   }
 
+  // 状态化屏蔽切换（转达键盘）：点击翻转状态并原地刷新按钮，不另发确认消息
+  if (data === 'blocktoggle' || data.startsWith('blocktoggle:')) {
+    const guestChatId = await resolveGuestIdOrToast(callbackQuery);
+    if (!guestChatId) return;
+    const next = !(await isUserBlocked(guestChatId));
+    const note = await applyBlockAction(next ? 'block' : 'unblock', guestChatId);
+    if (callbackQuery.message?.message_id) {
+      await editMessageReplyMarkup({
+        chat_id: chatId,
+        message_id: callbackQuery.message.message_id,
+        reply_markup: adminMessageKeyboard(guestChatId, next),
+      });
+    }
+    return answerCallbackQuery({ callback_query_id: callbackQuery.id, text: note });
+  }
+
+  // 状态化屏蔽切换（画像卡片）：翻转后重建卡片文本与按钮并原地刷新
+  if (data === 'cardtoggle' || data.startsWith('cardtoggle:')) {
+    const guestChatId = await resolveGuestIdOrToast(callbackQuery);
+    if (!guestChatId) return;
+    const next = !(await isUserBlocked(guestChatId));
+    const note = await applyBlockAction(next ? 'block' : 'unblock', guestChatId);
+    const { text, keyboard } = await buildGuestCard(guestChatId);
+    if (callbackQuery.message?.message_id) {
+      await editMessageText({
+        chat_id: chatId,
+        message_id: callbackQuery.message.message_id,
+        text,
+        ...(keyboard ? { reply_markup: keyboard } : {}),
+      });
+    }
+    return answerCallbackQuery({ callback_query_id: callbackQuery.id, text: note });
+  }
+
   if (
     data === 'block' || data.startsWith('block:') ||
     data === 'unblock' || data.startsWith('unblock:') ||
@@ -333,6 +370,19 @@ export async function onCallbackQuery(callbackQuery) {
   return answerCallbackQuery({ callback_query_id: callbackQuery.id });
 }
 
+// 指令改状态后同步刷新该客人最新转达消息上的管理键盘
+// （Telegram 限制消息仅 48 小时内可编辑，更旧的会失败，静默忽略不影响指令本身）
+async function refreshGuestKeyboard(senderKey) {
+  const kb = await kvGetJson(`kb-msg-${senderKey}`, null);
+  if (!kb?.messageId) return;
+  const blocked = await isUserBlocked(senderKey);
+  await editMessageReplyMarkup({
+    chat_id: kb.chatId,
+    message_id: kb.messageId,
+    reply_markup: adminMessageKeyboard(senderKey, Boolean(blocked)),
+  });
+}
+
 // /block、/unblock、/checkblock 共用流程：解析目标 → 执行 → 回执
 async function runBlockCommand(message, action) {
   const { chatId, extra } = getReplyContext(message);
@@ -344,7 +394,11 @@ async function runBlockCommand(message, action) {
     return sendAdminHelp(chatId, extra, `用法：回复一条客人的留言发送 /${action}，或直接发送 \`/${action} 用户ID\`。`);
   }
 
-  return sendMarkdown(chatId, escapeMarkdown(await applyBlockAction(action, guestChatId)), extra);
+  const note = await applyBlockAction(action, guestChatId);
+  if (action !== 'checkblock') {
+    await refreshGuestKeyboard(guestChatId);
+  }
+  return sendMarkdown(chatId, escapeMarkdown(note), extra);
 }
 
 export async function handleBlock(message) {
@@ -448,18 +502,25 @@ export async function handleBackMode(chatId, extra = {}) {
   return sendMarkdown(chatId, '已关闭离开模式，恢复正常在线状态喵！', extra);
 }
 
-export async function sendUserProfileCard(chatId, targetId, extra = {}) {
+// 拉取画像数据并构建卡片（文本 + 键盘），发送与原地刷新共用
+async function buildGuestCard(targetId) {
   const [profile, tag, blocked, violation] = await Promise.all([
     getGuestProfile(targetId),
     getGuestTag(targetId),
     isUserBlocked(targetId),
     kvGetJson(`keyword-violation-${targetId}`, null),
   ]);
-  const lines = formatGuestProfile(profile || { userId: targetId }, tag, blocked, violation?.count);
-  const profileKeyboard = guestProfileKeyboard(targetId);
-  return sendMarkdown(chatId, lines, {
+  return {
+    text: formatGuestProfile(profile || { userId: targetId }, tag, blocked, violation?.count),
+    keyboard: guestProfileKeyboard(targetId, blocked),
+  };
+}
+
+export async function sendUserProfileCard(chatId, targetId, extra = {}) {
+  const { text, keyboard } = await buildGuestCard(targetId);
+  return sendMarkdown(chatId, text, {
     ...extra,
-    ...(profileKeyboard ? { reply_markup: profileKeyboard } : {}),
+    ...(keyboard ? { reply_markup: keyboard } : {}),
   });
 }
 

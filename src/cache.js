@@ -175,7 +175,7 @@ export const KV_CLEAN_PREFIXES = {
   cache: ['cd-', 'lastmsg-', 'flood-mute-', 'has-photo-', 'user-bio-', 'backup-', 'keyword-violation-', 'pending-msgs-', 'pending-token-', 'force-reply-', 'last-reply-'],
   stats: ['stat-'],
   profiles: ['profile-', 'guest-tag-'],
-  maps: ['msg-map-', 'force-reply-', 'last-reply-'],
+  maps: ['msg-map-', 'kb-msg-', 'force-reply-', 'last-reply-'],
   topics: ['guest-topic-', 'topic-guest-'],
   blocklist: ['isblocked-'],
 };

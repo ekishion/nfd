@@ -175,37 +175,34 @@ export function formatGuestProfile(profile = {}, tag = '', blocked = false, viol
   ].join('\n');
 }
 
-export function adminMessageKeyboard(guestChatId = '') {
+// 转达消息上的管理键盘：屏蔽按钮为状态化切换（展示当前状态，点击翻转并原地刷新）；
+// 撤回复走每条回信确认消息自带的「撤回这条回复」按钮，此处不再提供
+export function adminMessageKeyboard(guestChatId = '', blocked = false) {
   const suffix = guestChatId ? `:${guestChatId}` : '';
-  const rows = [
-    [
-      { text: '回复', callback_data: `reply${suffix}` },
-      { text: '信息', callback_data: `info${suffix}` },
-      { text: '撤回最近回复', callback_data: `revoke:last${suffix}` },
-    ],
-    [
-      { text: '屏蔽', callback_data: `block${suffix}` },
-      { text: '解除屏蔽', callback_data: `unblock${suffix}` },
-      { text: '检查', callback_data: `checkblock${suffix}` },
-    ],
-  ];
+  const actionRow = [{ text: blocked ? '解除屏蔽' : '屏蔽', callback_data: `blocktoggle${suffix}` }];
   if (guestChatId) {
-    rows.push([
-      copyTextButton('复制客人 UID', guestChatId),
-    ]);
+    actionRow.push(copyTextButton('复制客人 UID', guestChatId));
   }
-  return { inline_keyboard: rows };
+  return {
+    inline_keyboard: [
+      [
+        { text: '回复', callback_data: `reply${suffix}` },
+        { text: '资料', callback_data: `info${suffix}` },
+      ],
+      actionRow,
+    ],
+  };
 }
 
-export function guestProfileKeyboard(guestChatId = '') {
+// 画像卡片键盘：与转达键盘同款状态化屏蔽切换
+export function guestProfileKeyboard(guestChatId = '', blocked = false) {
   if (!guestChatId) return null;
   const suffix = `:${guestChatId}`;
   return {
     inline_keyboard: [
       [
         { text: '回复', callback_data: `reply${suffix}` },
-        { text: '屏蔽', callback_data: `block${suffix}` },
-        { text: '解除屏蔽', callback_data: `unblock${suffix}` },
+        { text: blocked ? '解除屏蔽' : '屏蔽', callback_data: `cardtoggle${suffix}` },
       ],
       [
         copyTextButton('复制客人 UID', guestChatId),

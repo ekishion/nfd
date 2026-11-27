@@ -264,19 +264,29 @@ assert.strictEqual(hit, '看简介');
 done('Sender nickname, username and profile keyword screening verified');
 
 // ------------------------------------------------------------------------------
-// 14. Bot API 7.11+ CopyTextButton Markup
+// 14. Bot API 7.11+ CopyTextButton & Stateful Block Toggle Keyboard
 // ------------------------------------------------------------------------------
 const kbWithGuest = adminMessageKeyboard('5544332211');
-assert.strictEqual(kbWithGuest.inline_keyboard.length, 3);
-assert.deepStrictEqual(kbWithGuest.inline_keyboard[2][0], {
+assert.strictEqual(kbWithGuest.inline_keyboard.length, 2);
+assert.deepStrictEqual(kbWithGuest.inline_keyboard[0], [
+  { text: '回复', callback_data: 'reply:5544332211' },
+  { text: '资料', callback_data: 'info:5544332211' },
+]);
+assert.deepStrictEqual(kbWithGuest.inline_keyboard[1][0], {
+  text: '屏蔽',
+  callback_data: 'blocktoggle:5544332211',
+});
+assert.deepStrictEqual(kbWithGuest.inline_keyboard[1][1], {
   text: '复制客人 UID',
   copy_text: { text: '5544332211' },
 });
+assert.strictEqual(adminMessageKeyboard('5544332211', true).inline_keyboard[1][0].text, '解除屏蔽');
 
 const kbWithoutGuest = adminMessageKeyboard('');
 assert.strictEqual(kbWithoutGuest.inline_keyboard.length, 2);
+assert.strictEqual(kbWithoutGuest.inline_keyboard[1].length, 1);
 assert.deepStrictEqual(copyTextButton('x', 123), { text: 'x', copy_text: { text: '123' } });
-done('Bot API 7.11+ CopyTextButton keyboard markup verified');
+done('CopyTextButton markup and stateful block toggle keyboard verified');
 
 // ------------------------------------------------------------------------------
 // 15. Service Message Detection
