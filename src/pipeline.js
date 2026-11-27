@@ -42,7 +42,6 @@ import {
 import {
   mdLine,
   buildMessageInfo,
-  buildUserName,
   getSenderKey,
   adminMessageKeyboard,
 } from './format.js';
@@ -58,7 +57,6 @@ import {
   checkFloodLimit,
   isDangerousDocument,
 } from './moderation.js';
-import { dispatchNotification } from './notifiers/index.js';
 
 export async function rememberMessageMap(adminMessageId, guestChatId) {
   setMemoryCache(`msg-map-${adminMessageId}`, String(guestChatId), 3600000);
@@ -144,12 +142,6 @@ export async function handleGuestMessage(message) {
   // 防刷屏频控
   const floodCheck = await checkFloodLimit(senderKey, config);
   if (floodCheck.blocked) {
-    await dispatchNotification('security_alert', {
-      reason: '防刷屏频控静音',
-      senderId: senderKey,
-      senderName: buildUserName(message.from || {}),
-      detail: `触发防刷屏频控限制，已静音 ${floodCheck.remainingSeconds || 60} 秒`,
-    });
     return sendCooldownPlainText(
       sourceChatId,
       `flood-notice-${senderKey}`,
@@ -161,12 +153,6 @@ export async function handleGuestMessage(message) {
   // 危险文件拦截
   if (config.block_executables && isDangerousDocument(message)) {
     await incrementStat('executable-blocked');
-    await dispatchNotification('security_alert', {
-      reason: '危险可执行文件拦截',
-      senderId: senderKey,
-      senderName: buildUserName(message.from || {}),
-      detail: `文件: ${message.document?.file_name || '未知文件名'} (${message.document?.mime_type || '未知类型'})`,
-    });
     return sendCooldownPlainText(
       sourceChatId,
       `exec-block-${senderKey}`,
@@ -210,12 +196,6 @@ export async function handleGuestMessage(message) {
 
   if (config.block_bio_links && hasBioLinks(userBio)) {
     await incrementStat('bio-links-blocked');
-    await dispatchNotification('security_alert', {
-      reason: '个人简介包含外链拦截',
-      senderId: senderKey,
-      senderName: buildUserName(message.from || {}),
-      detail: `Bio内容: ${userBio}`,
-    });
     return sendCooldownPlainText(
       sourceChatId,
       `bio-links-${senderKey}`,
@@ -417,15 +397,6 @@ export async function processGuestMessageBatch(messages, config = null) {
   }
 
   if (deliveredAny) {
-    const guestName = (buildUserName(firstMessage.from || {}) || firstMessage.chat?.title || '匿名来源')
-      + (guestTag ? ` [${guestTag}]` : '');
-    const fullText = messages.map((m) => m.text || m.caption || '').filter(Boolean).join('\n');
-    await dispatchNotification('guest_message', {
-      senderId: senderKey,
-      senderName: guestName,
-      messageCount: messages.length,
-      text: fullText,
-    });
     await handleGuestDelivered(firstMessage, config);
   }
 }
@@ -459,12 +430,6 @@ export async function handleNotify(message, config = null) {
   const extra = config.alert_thread_id ? { message_thread_id: config.alert_thread_id } : {};
 
   if (await isFraud(senderKey)) {
-    await dispatchNotification('security_alert', {
-      reason: '诈骗名单命中',
-      senderId: senderKey,
-      senderName: buildUserName(message.from || {}),
-      detail: '命中本地/远程 fraud.db 诈骗黑名单',
-    });
     return sendMarkdown(alertChatId, `*诈骗库命中*\n${mdLine('UID', senderKey)}`, extra);
   }
 

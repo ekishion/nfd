@@ -1,14 +1,13 @@
 // ==============================================================================
 // build.js - Lightweight Bundler with Conditional Tree-Shaking for NFD
-// Bundles src/*.js and src/notifiers/*.js into a single worker.js module
+// Bundles src/*.js into a single worker.js module
 //
 // 按需打包机制：
-// - 外部推送通道登记在 NOTIFIER_MAP：任一环境变量命中即打包对应通道实现
 // - 可选功能模块登记在 FEATURE_MODULES，支持两种模式：
 //   optIn  —— 配置任一 envs 即打包，未配置注入 stub（适合默认关闭的功能）
 //   optOut —— 默认打包，envs 显式设为 false/0/off/no 才裁剪（适合默认开启的功能）
 // - 构建期决定裁剪结果：node build.js [--all]
-//   --all / BUILD_ALL=true / BUILD_ALL_NOTIFIERS=true / NODE_ENV=test 时全量打包
+//   --all / BUILD_ALL=true / NODE_ENV=test 时全量打包
 // ==============================================================================
 
 import fs from 'node:fs';
@@ -20,13 +19,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SRC_DIR = path.join(__dirname, 'src');
 const DATA_DIR = path.join(__dirname, 'data');
 const OUTPUT_FILE = path.join(__dirname, 'worker.js');
-
-// 外部推送子通道：密钥或启用开关（ENV_ENABLE_*）任一命中即打包对应通道实现。
-// 密钥只放 Cloudflare 密钥时，用 GitHub Variables 配置 ENV_ENABLE_*=true 参与裁剪
-const NOTIFIER_MAP = [
-  { key: 'pushdeer', file: 'notifiers/pushdeer.js', env: 'ENV_PUSHDEER_KEY', enableEnv: 'ENV_ENABLE_PUSHDEER' },
-  { key: 'serverchan', file: 'notifiers/serverchan.js', env: 'ENV_SERVERCHAN_KEY', enableEnv: 'ENV_ENABLE_SERVERCHAN' },
-];
 
 // 可选功能模块注册表：新增可裁剪功能时在此登记 name / file / mode / envs / stub
 const FEATURE_MODULES = [
@@ -89,15 +81,7 @@ function isFeatureActive(feature, isBuildAll) {
 function resolveActiveModules() {
   const isBuildAll = process.argv.includes('--all')
     || process.env.BUILD_ALL === 'true'
-    || process.env.BUILD_ALL_NOTIFIERS === 'true'
     || process.env.NODE_ENV === 'test';
-
-  // 找出已配置环境变量的推送通道
-  const activeChannels = NOTIFIER_MAP.filter((item) => {
-    if (isBuildAll) return true;
-    if (isEnvConfigured([item.env])) return true;
-    return String(process.env[item.enableEnv] || '').trim().toLowerCase() === 'true';
-  });
 
   const baseModules = [
     // 无依赖纯函数模块放最前：打包后所有函数共享顶层作用域
@@ -107,27 +91,6 @@ function resolveActiveModules() {
     'cache.js',
     'telegram.js',
   ];
-
-  const notifierModules = [];
-  if (activeChannels.length > 0) {
-    notifierModules.push('notifiers/base.js');
-    for (const ch of activeChannels) {
-      notifierModules.push(ch.file);
-    }
-    notifierModules.push('notifiers/index.js');
-    console.log(`  ✔ 外部推送通道: ${activeChannels.map((ch) => ch.key).join(', ')}`);
-  } else {
-    // 未配置任何外部推送通道：注入空分发器，不打包任何子通道文件
-    notifierModules.push({
-      virtualName: 'notifiers/index.js (stub)',
-      code: `
-// Notification channels disabled / zero-bloat tree-shaken stub
-export const notificationProviders = {};
-export async function dispatchNotification() {}
-`,
-    });
-    console.log('  ✘ 外部推送通道 -> stub');
-  }
 
   // 可选功能模块：仅在开关允许时打包真实实现
   const featureModules = FEATURE_MODULES.map((feature) => {
@@ -153,7 +116,7 @@ ${feature.stub}
     'index.js',
   ];
 
-  return [...baseModules, ...notifierModules, ...featureModules, ...trailingModules];
+  return [...baseModules, ...featureModules, ...trailingModules];
 }
 
 function bundle() {

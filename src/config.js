@@ -133,31 +133,6 @@ export function getStartMsgUrl() {
   return getOptionalEnv('ENV_START_MESSAGE_URL');
 }
 
-export function getPushdeerKey() {
-  return getOptionalEnv('ENV_PUSHDEER_KEY');
-}
-
-export function getPushdeerUrl() {
-  return getOptionalEnv('ENV_PUSHDEER_URL');
-}
-
-export function getServerchanKey() {
-  return getOptionalEnv('ENV_SERVERCHAN_KEY');
-}
-
-export function getNotifyChannelsOnAlertOnly() {
-  return getOptionalEnv('ENV_NOTIFY_CHANNELS_ON_ALERT_ONLY', 'false') === 'true';
-}
-
-export function hasExternalNotifier() {
-  return Boolean(
-    getPushdeerKey() ||
-    getServerchanKey() ||
-    getOptionalEnv('ENV_ENABLE_PUSHDEER') === 'true' ||
-    getOptionalEnv('ENV_ENABLE_SERVERCHAN') === 'true'
-  );
-}
-
 export function getTimezone() {
   return getOptionalEnv('ENV_TIMEZONE', 'Asia/Shanghai');
 }
@@ -222,7 +197,6 @@ export function getDefaultEnvConfig() {
     notice_admin: getOptionalEnv('ENV_KEYWORD_NOTICE_TO_ADMIN', 'true') !== 'false',
     notice_user: getOptionalEnv('ENV_KEYWORD_NOTICE_TO_USER', 'true') !== 'false',
     enable_notify: getOptionalEnv('ENV_ENABLE_NOTIFICATION', 'true') !== 'false',
-    notify_alert_only: getOptionalEnv('ENV_NOTIFY_CHANNELS_ON_ALERT_ONLY', 'false') === 'true',
     flood_protect: getOptionalEnv('ENV_ENABLE_FLOOD_PROTECTION', 'true') !== 'false',
     flood_limit: Number(getOptionalEnv('ENV_FLOOD_LIMIT', '5')),
     flood_window_seconds: Number(getOptionalEnv('ENV_FLOOD_WINDOW_SECONDS', '10')),

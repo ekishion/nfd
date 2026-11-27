@@ -45,10 +45,8 @@
 | `ENV_FORWARD_DELAY_SECONDS` | （可选）转发延迟秒数 | `5` |
 | `ENV_LISTEN_CHAT_IDS` | （可选）监听群/频道白名单（逗号分隔） | `-1001111111111,-1002222222222` |
 | `ENV_BOT_COMMANDS` | （可选）自定义命令菜单（简写或 JSON 格式，同时用于构建裁剪） | `panel:控制面板,stats:统计数据` |
-| `ENV_ENABLE_PUSHDEER` | （可选）PushDeer 通道参与构建裁剪（密钥只存 Cloudflare 密钥时用） | `true` |
-| `ENV_ENABLE_SERVERCHAN` | （可选）Server酱 通道参与构建裁剪（密钥只存 Cloudflare 密钥时用） | `true` |
 
-> 上表只列部署时常用的变量。全部环境变量已按「基础配置 / 转发与告警 / 监听模式 / 审查与防护 / 关键词拦截 / 提示与回执 / 命令菜单 / 外部推送 / 文案与数据源」九类整理，完整说明见[配置手册 · 环境变量](configuration.md#环境变量)。
+> 上表只列部署时常用的变量。全部环境变量已按「基础配置 / 转发与告警 / 监听模式 / 审查与防护 / 关键词拦截 / 提示与回执 / 命令菜单 / 文案与数据源」八类整理，完整说明见[配置手册 · 环境变量](configuration.md#环境变量)。
 >
 > 推荐将业务变量配置在 Variables 中。工作流已内置容错机制，若将业务变量误配入 Secrets，也会自动作为备选读取。
 >
@@ -70,8 +68,6 @@ GitHub Actions 将自动在 Cloudflare 上创建并发布 Worker 服务。
 | `ENV_ADMIN_UID` | 管理员的 Telegram 纯数字 UID | `1331096600` |
 
 > **迁移提示**：如果你此前把 `ENV_ADMIN_UID` 配置在 GitHub（Secret 或 Variable），请按上表改配到 Cloudflare 加密密钥——当前部署流程不再从 GitHub 注入它，缺配会导致下次部署后管理员识别失效。
->
-> 推送密钥（`ENV_PUSHDEER_KEY` / `ENV_SERVERCHAN_KEY`）同样属于敏感凭据，也可以只配置在这里：同时在 GitHub Variables 把对应的 `ENV_ENABLE_PUSHDEER` / `ENV_ENABLE_SERVERCHAN` 设为 `true`，让通道参与构建裁剪。
 
 ### 4. 激活 Webhook
 
@@ -139,8 +135,6 @@ https://你的worker域名/registerWebhook?secret=你的ENV_BOT_SECRET
 
 | 功能 | 开关环境变量 | 开关模式 | 默认状态 | 裁剪后的行为 |
 | :--- | :--- | :--- | :--- | :--- |
-| PushDeer 推送 | `ENV_PUSHDEER_KEY` 或 `ENV_ENABLE_PUSHDEER=true` | 按需开启 | 不打包 | 不推送任何外部通知 |
-| Server酱 推送 | `ENV_SERVERCHAN_KEY` 或 `ENV_ENABLE_SERVERCHAN=true` | 按需开启 | 不打包 | 不推送任何外部通知 |
 | Bot 命令菜单 | `ENV_BOT_COMMANDS` | 按需开启 | 不打包 | 不注册 `/` 命令菜单 |
 | 论坛话题自动创建 | `ENV_ENABLE_FORUM_TOPICS` | 按需开启 | 不打包 | 不自动创建话题（留言仍正常转发） |
 | 远程自定义文案 | `ENV_START_MESSAGE_URL` / `ENV_NOTIFICATION_URL`（任一） | 按需开启 | 不打包 | 使用 `data/` 内置默认文案 |
@@ -171,7 +165,6 @@ flowchart LR
 
 ```text
 Bundling src/*.js into worker.js...
-  [-] 外部推送通道 -> stub
   [-] Bot 命令菜单 (commands.js) -> stub
   [+] 论坛话题自动创建 (forum.js)
   [+] 远程自定义文案 (remote-text.js)

@@ -11,7 +11,6 @@ import {
   formatCleanKvResult,
 } from './cache.js';
 import { invalidateMemoryCache } from './memory-cache.js';
-import { hasExternalNotifier } from './config.js';
 import { cleanKvKeyboard } from './format.js';
 import {
   sendMarkdown,
@@ -62,7 +61,6 @@ const KEY_PAGES = {
   notice_user: 'content',
   delay_seconds: 'forwarding',
   enable_notify: 'forwarding',
-  notify_alert_only: 'forwarding',
   flood_protect: 'security',
   flood_limit: 'security',
   flood_mute_seconds: 'security',
@@ -128,11 +126,6 @@ export function buildSettingPanel(config, rawPage = 'main') {
     lines.push(
       `• *转发聚合延迟:* \`${delayText}\``,
       `• *定期交易安全提醒:* ${onOffMd(config.enable_notify)}`,
-    );
-    if (hasExternalNotifier()) {
-      lines.push(`• *外部推送仅告警:* ${onOffMd(config.notify_alert_only)}`);
-    }
-    lines.push(
       '',
       '_点击下方按钮可调节延迟或切换通知开关：_',
     );
@@ -143,11 +136,6 @@ export function buildSettingPanel(config, rawPage = 'main') {
         { text: btnLabel('交易提醒', config.enable_notify), callback_data: 'setting:toggle:enable_notify' },
       ],
     ];
-    if (hasExternalNotifier()) {
-      actionRows.push([
-        { text: btnLabel('仅告警外送', config.notify_alert_only), callback_data: 'setting:toggle:notify_alert_only' },
-      ]);
-    }
   } else if (page === 'security') {
     lines.push(
       `• *短时防刷频控:* ${onOffMd(config.flood_protect)}`,

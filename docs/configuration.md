@@ -6,7 +6,7 @@
 
 ## 环境变量
 
-变量按用途分为九类，除「基础配置」外均为可选。标注「按需打包」的变量同时控制构建裁剪，机制说明见[部署指南](deployment.md#按需打包构建裁剪机制)。
+变量按用途分为八类，除「基础配置」外均为可选。标注「按需打包」的变量同时控制构建裁剪，机制说明见[部署指南](deployment.md#按需打包构建裁剪机制)。
 
 ### 基础配置（必填）
 
@@ -75,17 +75,6 @@
 | 变量名 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `ENV_BOT_COMMANDS` | - | 自定义 Bot 命令菜单（`setMyCommands`），支持 JSON 数组或 `panel:控制面板,stats:统计数据` 简写格式。未配置时不注册任何命令菜单。写法见[自定义命令菜单](#自定义命令菜单) |
-
-### 外部推送（按需打包）
-
-| 变量名 | 默认值 | 说明 |
-| :--- | :--- | :--- |
-| `ENV_PUSHDEER_KEY` | - | PushDeer 客户端 PushKey（支持逗号分隔多个 Key） |
-| `ENV_PUSHDEER_URL` | - | 自建 PushDeer 服务的完整 API 端点地址，缺省使用官方云端 |
-| `ENV_SERVERCHAN_KEY` | - | Server酱（Turbo版）SendKey 微信推送密钥 |
-| `ENV_NOTIFY_CHANNELS_ON_ALERT_ONLY` | `false` | 设为 `true` 时仅在触发安全拦截报警时外发推送，正常留言不外发。接入步骤见[外部推送配置手册](notifications.md) |
-
-> 推送密钥（`ENV_PUSHDEER_KEY` / `ENV_SERVERCHAN_KEY`）也可以只存 Cloudflare 加密密钥：此时在 GitHub Variables 把对应的 `ENV_ENABLE_PUSHDEER` / `ENV_ENABLE_SERVERCHAN` 设为 `true`，让通道参与构建裁剪。
 
 ### 文案与远程数据源（部分按需打包）
 
@@ -192,7 +181,6 @@ ENV_BOT_COMMANDS=[{"command":"panel","description":"控制面板"},{"command":"s
 - **通报管理**：切换敏感词拦截是否向管理员通报
 - **提示客人**：切换敏感词拦截是否向客人发送提醒
 - **交易提醒**：切换定期交易安全提醒开关
-- **外部推送过滤**：在 仅告警 / 全部外发 之间轮播切换（仅在配置了外部推送渠道时展示）
 
 ### 页面 3：防护与离开设置
 - **防刷频控**：切换短时防刷屏频控开关
@@ -260,14 +248,6 @@ ENV_BOT_COMMANDS=[{"command":"panel","description":"控制面板"},{"command":"s
 
 4. **`data/notification.txt`**
    - 默认的定期交易安全提醒文案。
-
----
-
-## 多渠道推送配置
-
-系统支持将客人留言与安全告警同步推送至手机与微信（PushDeer / Server酱）。
-
-详细配置指南请参阅 [外部推送配置手册](notifications.md)。
 
 ---
 

@@ -23,8 +23,7 @@ No Fraud / Node Forward Bot
   - 支持论坛超级群模式，自动为每位新客人创建专属独立话题
   - 对话消息与拦截报警日志支持双通道独立分流
 - 监听模式（`ENV_LISTEN_CHAT_IDS`）：将指定群聊/频道设为留言来源，成员发言会按发送者身份转达给管理人，未列入白名单的群组仍自动退出。
-- 按需打包：构建时按环境变量裁剪可选功能（外部推送、命令菜单、论坛话题、远程文案、诈骗库检测等），未配置的模块不进入最终产物，构建日志列出每个模块的打包结果。
-- 外部推送：客人留言与安全告警可实时推送到手机或微信（PushDeer / Server酱）。
+- 按需打包：构建时按环境变量裁剪可选功能（命令菜单、论坛话题、远程文案、诈骗库检测等），未配置的模块不进入最终产物，构建日志列出每个模块的打包结果。
 - 现代 Telegram Bot API 深度适配：
   - 支持 Bot API 7.0+ `forward_origin` 与 `external_reply` 身份溯源
   - 支持 Bot API 7.11+ `copy_text` 按钮，转达与画像卡片支持一键复制纯数字 UID
@@ -37,7 +36,6 @@ No Fraud / Node Forward Bot
 ```text
 nfd/
 ├── src/
-│   ├── notifiers/        # 外部通知子模块目录
 │   ├── format.js         # 纯函数：文本格式化、命令解析与审查辅助
 │   ├── memory-cache.js   # isolate 级内存 TTL 缓存与 update 去重
 │   ├── config.js         # 环境变量、常量与数据文案引入
@@ -59,8 +57,7 @@ nfd/
 │   └── notification.txt  # 交易安全提醒文案模板
 ├── docs/                 # 文档目录
 │   ├── deployment.md     # 部署教程
-│   ├── configuration.md  # 环境变量对照表与管理指令手册
-│   └── notifications.md  # 外部推送配置指南
+│   └── configuration.md  # 环境变量对照表与管理指令手册
 ├── .github/workflows/    # CI/CD 工作流
 │   └── deploy.yml        # 自动化构建部署脚本
 ├── wrangler.jsonc        # 配置文件
@@ -91,7 +88,6 @@ nfd/
 
 - [部署指南](docs/deployment.md)：包含 GitHub Actions 自动化配置、单文件部署与 Wrangler CLI 操作说明。
 - [配置与管理手册](docs/configuration.md)：包含完整环境变量说明、群聊话题路由指引、`/panel` 控制面板使用说明与管理指令汇总。
-- [外部推送配置手册](docs/notifications.md)：包含 PushDeer 与 Server酱 推送接入教程。
 
 ## 参考
 

@@ -25,7 +25,6 @@ import {
   parseKeywordRule,
   matchKeywordRules,
 } from './format.js';
-import { dispatchNotification } from './notifiers/index.js';
 
 export async function isUserBlocked(chatId) {
   return cachedKvGetJson(`isblocked-${chatId}`, 60000, false);
@@ -161,15 +160,6 @@ export async function notifyKeywordBlocked(message, matchResult, violation, conf
   const snippet = typeof matchResult === 'object' && matchResult?.snippet ? matchResult.snippet : '';
   const senderName = buildUserName(message.from || {});
   const senderKey = getSenderKey(message);
-
-  // Dispatch multi-channel notification
-  await dispatchNotification('security_alert', {
-    reason: '触发敏感关键词',
-    senderId: senderKey,
-    senderName,
-    detail: `触发规则: ${ruleName} (违规次数: ${violation.count})`,
-    snippet,
-  });
 
   if (!config.notice_admin) return null;
   const alertChatId = config.alert_chat_id || getAdminUid();

@@ -1,6 +1,6 @@
 // ==============================================================================
 // test/index.js - Unit Test Suite（只覆盖可直接 import 的真实实现）
-// format.js / memory-cache.js / notifiers/base.js 无运行时依赖；
+// format.js / memory-cache.js 无运行时依赖；
 // 依赖 KV/env/构建期的逻辑（panel 轮播、feature gate、路由等）不在本套件内
 // ==============================================================================
 
@@ -30,7 +30,6 @@ import {
   resolveTargetGuestId,
 } from '../src/format.js';
 import { memoryCache, getMemoryCache, setMemoryCache, clearMemoryCache, isDuplicateUpdate } from '../src/memory-cache.js';
-import { buildNotificationContent } from '../src/notifiers/base.js';
 
 let passed = 0;
 function done(name) {
@@ -231,31 +230,7 @@ assert.strictEqual(getCommand({ text: '你好 @username_to_id_bot 查下id' }, m
 done('Non-NFD bot commands and mentions properly ignored');
 
 // ------------------------------------------------------------------------------
-// 12. Multi-Channel Push Notification Content
-// ------------------------------------------------------------------------------
-const alertNotice = buildNotificationContent('security_alert', {
-  reason: '敏感关键词',
-  senderName: '张三',
-  senderId: '123456',
-  detail: '代充',
-});
-assert.strictEqual(alertNotice.title, '[NFD 拦截报警] 敏感关键词');
-assert.ok(alertNotice.markdown.includes('123456'));
-assert.deepStrictEqual(Object.keys(alertNotice).sort(), ['markdown', 'title']);
-
-const guestNotice = buildNotificationContent('guest_message', {
-  senderName: '李四',
-  senderId: '789012',
-  messageCount: 3,
-  text: '你好，请问有什么优惠吗？',
-});
-assert.strictEqual(guestNotice.title, '[NFD 客人新留言] 来自 李四');
-assert.ok(guestNotice.markdown.includes('收到新留言'));
-assert.ok(guestNotice.markdown.includes('3'));
-done('Multi-channel push notification content verified');
-
-// ------------------------------------------------------------------------------
-// 13. Sender Identity Resolution Across Chat Types
+// 12. Sender Identity Resolution Across Chat Types
 // ------------------------------------------------------------------------------
 assert.strictEqual(getSenderKey({ chat: { id: 111, type: 'private' }, from: { id: 111 } }), '111');
 assert.strictEqual(getSenderKey({ chat: { id: -100555, type: 'supergroup' }, from: { id: 222 } }), '222');
@@ -265,7 +240,7 @@ assert.strictEqual(getSenderKey({ chat: { id: -100777, type: 'group' } }), '-100
 done('Sender identity resolution across chat types verified');
 
 // ------------------------------------------------------------------------------
-// 14. Sender Nickname & Username Keyword Screening
+// 13. Sender Nickname & Username Keyword Screening
 // ------------------------------------------------------------------------------
 const spamUserMessage = {
   message_id: 99,
@@ -289,7 +264,7 @@ assert.strictEqual(hit, '看简介');
 done('Sender nickname, username and profile keyword screening verified');
 
 // ------------------------------------------------------------------------------
-// 15. Bot API 7.11+ CopyTextButton Markup
+// 14. Bot API 7.11+ CopyTextButton Markup
 // ------------------------------------------------------------------------------
 const kbWithGuest = adminMessageKeyboard('5544332211');
 assert.strictEqual(kbWithGuest.inline_keyboard.length, 3);
@@ -304,7 +279,7 @@ assert.deepStrictEqual(copyTextButton('x', 123), { text: 'x', copy_text: { text:
 done('Bot API 7.11+ CopyTextButton keyboard markup verified');
 
 // ------------------------------------------------------------------------------
-// 16. Service Message Detection
+// 15. Service Message Detection
 // ------------------------------------------------------------------------------
 assert.strictEqual(isServiceMessage({ forum_topic_created: { name: '张三 (123)' }, message_thread_id: 7 }), true);
 assert.strictEqual(isServiceMessage({ pinned_message: { text: 'x' } }), true);
@@ -315,7 +290,7 @@ assert.strictEqual(isServiceMessage(null), false);
 done('Service message detection (topic creation / pin / membership) verified');
 
 // ------------------------------------------------------------------------------
-// 17. Message Not Modified Suppression
+// 16. Message Not Modified Suppression
 // ------------------------------------------------------------------------------
 assert.strictEqual(isMessageNotModified('Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message'), true);
 assert.strictEqual(isMessageNotModified("Bad Request: message can't be copied"), false);
@@ -324,7 +299,7 @@ assert.strictEqual(isMessageNotModified(undefined), false);
 done('Message not modified suppression (panel refresh) verified');
 
 // ------------------------------------------------------------------------------
-// 18. Modern Message Text Extraction
+// 17. Modern Message Text Extraction
 // ------------------------------------------------------------------------------
 const pollMessage = {
   message_id: 101,
@@ -342,7 +317,7 @@ assert.strictEqual(pollSearchable.includes('代充'), true);
 done('Modern message text extraction (polls & stories) verified');
 
 // ------------------------------------------------------------------------------
-// 19. Guest Profile Card Formatting
+// 18. Guest Profile Card Formatting
 // ------------------------------------------------------------------------------
 const card = formatGuestProfile(
   { userId: '123456', firstSeen: 0, lastSeen: 0, messageCount: 8, name: '张三', username: 'zhangsan' },
@@ -357,7 +332,7 @@ assert.ok(card.includes('已静音'));
 done('Guest profile card formatting verified');
 
 // ------------------------------------------------------------------------------
-// 20. Memory Cache Reset & Clear
+// 19. Memory Cache Reset & Clear
 // ------------------------------------------------------------------------------
 setMemoryCache('test-clear-key', 'value123', 60000);
 assert.strictEqual(getMemoryCache('test-clear-key'), 'value123');
