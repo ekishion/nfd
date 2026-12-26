@@ -88,6 +88,8 @@ export function getDefaultConfig() {
     flood_window_seconds: 10,
     flood_mute_seconds: 60,
     block_executables: true,
+    aggregate_messages: true,
+    aggregate_window_seconds: 30,
     auto_delete_notice: true,
     user_ack_cooldown_ms: 30000,
     command_warning_cooldown_ms: 60000,

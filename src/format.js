@@ -14,13 +14,6 @@ export function mdLine(label, value) {
   return `*${escapeMarkdown(label)}:* ${escapeMarkdown(value || '-')}`;
 }
 
-export function copyTextButton(text, copyText) {
-  return {
-    text,
-    copy_text: { text: String(copyText) },
-  };
-}
-
 export function getMessageText(message) {
   return message?.text || message?.caption || message?.poll?.question || message?.story?.caption || '';
 }
@@ -137,18 +130,19 @@ export function formatStartMessage(template, user) {
     .replaceAll('{用户名}', username);
 }
 
-export function buildMessageInfo(message) {
+export function buildMessageInfo(message, count = 1) {
   const user = message.from || {};
+  const nickname = [user.first_name, user.last_name].filter(Boolean).join(' ').trim();
+  const username = user.username ? `@${user.username}` : '';
   // 频道帖等无发送者信息的场景回退到会话标题
-  const senderName = buildUserName(user) || message.chat?.title || '匿名来源';
-  const guestLabel = `${senderName} (${user.id || message.chat.id})`;
+  const displayName = nickname || username || message.chat?.title || '匿名来源';
+  const handle = nickname && username ? ` (${username})` : '';
+  const guestId = user.id || message.chat?.id || '-';
+  const countLabel = count > 1 ? ` · ${count} 条` : '';
   const lines = [
     '*人偶收到新留言*',
-    mdLine('客人', guestLabel),
+    mdLine('客人', `${displayName}${handle} · ${guestId}${countLabel}`),
   ];
-  if (user.username) {
-    lines.push(mdLine('用户名', `@${user.username}`));
-  }
   if (message.chat?.type && message.chat.type !== 'private') {
     lines.push(mdLine('来源会话', `${message.chat.title || message.chat.id} / ${message.chat.type}`));
   }
@@ -204,14 +198,12 @@ export function formatBlockedSnapshot(snapshot = {}, timeZone = 'Asia/Shanghai')
 // 撤回复走每条回信确认消息自带的「撤回这条回复」按钮，此处不再提供
 export function adminMessageKeyboard(guestChatId = '', blocked = false) {
   const suffix = guestChatId ? `:${guestChatId}` : '';
-  const rows = [[
-    { text: '回复', callback_data: `reply${suffix}` },
-    { text: blocked ? '解除屏蔽' : '屏蔽', callback_data: `blocktoggle${suffix}` },
-  ]];
-  if (guestChatId) {
-    rows.push([copyTextButton('复制客人 UID', guestChatId)]);
-  }
-  return { inline_keyboard: rows };
+  return {
+    inline_keyboard: [[
+      { text: '回复', callback_data: `reply${suffix}` },
+      { text: blocked ? '解除屏蔽' : '屏蔽', callback_data: `blocktoggle${suffix}` },
+    ]],
+  };
 }
 
 export function revokeReplyKeyboard(guestChatId, messageId) {

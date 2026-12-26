@@ -49,6 +49,8 @@ const KEY_PAGES = {
   keyword_violation_ttl_seconds: 'content',
   notice_admin: 'content',
   notice_user: 'content',
+  aggregate_messages: 'forwarding',
+  aggregate_window_seconds: 'forwarding',
   auto_delete_notice: 'forwarding',
   user_ack_cooldown_ms: 'forwarding',
   flood_protect: 'security',
@@ -68,7 +70,7 @@ const PANEL_PAGES = {
       '请选择要配置的二级功能模块：',
       '1\\. *访客门槛设置* \\- 用户名、头像、简介必填与外链拦截',
       '2\\. *内容审查设置* \\- 敏感词库、简介审查、昵称审查与拉黑阈值',
-      '3\\. *转发通知设置* \\- 自动删除提示与回执冷却',
+      '3\\. *转发通知设置* \\- 短时聚合、自动删除提示与回执冷却',
       '4\\. *频控安全设置* \\- 防刷频控、静音时长与危险文件',
     ],
     rows: () => [
@@ -140,12 +142,18 @@ const PANEL_PAGES = {
     name: '转发通知设置',
     back: 'main',
     lines: (config) => [
+      `• *短时消息聚合:* ${onOffMd(config.aggregate_messages !== false)}`,
+      `• *聚合窗口:* \`${config.aggregate_window_seconds} 秒\``,
       `• *自动删除客人提示:* ${onOffMd(config.auto_delete_notice !== false)}`,
       `• *留言回执冷却:* \`${config.user_ack_cooldown_ms / 1000} 秒\``,
       '',
-      '_点击下方按钮可切换自动删除或调节回执冷却：_',
+      '_点击下方按钮可切换开关或调节参数：_',
     ],
     rows: (config) => [
+      [
+        { text: btnLabel('消息聚合', config.aggregate_messages !== false), callback_data: 'setting:toggle:aggregate_messages' },
+        { text: `聚合窗口: ${config.aggregate_window_seconds}s`, callback_data: 'setting:cycle:aggregate_window_seconds' },
+      ],
       [
         { text: btnLabel('自动删除提示', config.auto_delete_notice !== false), callback_data: 'setting:toggle:auto_delete_notice' },
         { text: `回执冷却: ${config.user_ack_cooldown_ms / 1000}s`, callback_data: 'setting:cycle:user_ack_cooldown_ms' },
@@ -226,6 +234,11 @@ const CYCLE_SPECS = {
     values: [1, 2, 3, 5],
     fallback: 3,
     toast: (v) => `拉黑阈值调整为: ${v} 次`,
+  },
+  aggregate_window_seconds: {
+    values: [5, 10, 15, 30],
+    fallback: 30,
+    toast: (v) => `聚合窗口调整为: ${v} 秒`,
   },
   flood_limit: {
     values: [3, 5, 8, 10],

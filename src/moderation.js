@@ -181,7 +181,7 @@ export async function getBlockedSnapshot(snapshotId) {
   return kvGetJson(`blocked-msg-${snapshotId}`, null);
 }
 
-export async function notifyKeywordBlocked(message, matchResult, violation, config) {
+export async function notifyKeywordBlocked(message, matchResult, violation, config, batchMessages = null) {
   const ruleName = matchResult.rule;
   const snippet = matchResult.snippet || '';
   const senderName = buildUserName(message.from || {});
@@ -215,6 +215,7 @@ export async function notifyKeywordBlocked(message, matchResult, violation, conf
 
   // 留存拦截快照供管理员查看原文/误拦放行（7 天后自动过期）
   const snapshotId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const snapshotMessages = Array.isArray(batchMessages) && batchMessages.length ? batchMessages : [message];
   await kvPutJson(`blocked-msg-${snapshotId}`, {
     id: snapshotId,
     senderKey,
@@ -224,7 +225,7 @@ export async function notifyKeywordBlocked(message, matchResult, violation, conf
     violationCount: violation.count,
     blockedAt: Date.now(),
     expiresAt: Date.now() + BLOCKED_SNAPSHOT_TTL_SECONDS * 1000,
-    messages: [summarizeBlockedMessage(message)],
+    messages: snapshotMessages.map(summarizeBlockedMessage),
   }, { expirationTtl: BLOCKED_SNAPSHOT_TTL_SECONDS });
 
   const extra = config.alert_thread_id ? { message_thread_id: config.alert_thread_id } : {};

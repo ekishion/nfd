@@ -9,7 +9,6 @@ import assert from 'node:assert/strict';
 import {
   escapeMarkdown,
   mdLine,
-  copyTextButton,
   adminMessageKeyboard,
   getCommand,
   getCommandArgs,
@@ -192,9 +191,11 @@ done('Dangerous document executable filter verified');
 // ------------------------------------------------------------------------------
 const info = buildMessageInfo({ from: { id: 12345, first_name: '张三' } });
 assert.ok(info.includes('*人偶收到新留言*'));
-assert.ok(info.includes('张三 \\(12345\\)'));
+assert.ok(info.includes('张三 · 12345'));
 const infoWithUsername = buildMessageInfo({ from: { id: 67890, first_name: '李四', username: 'lisi' } });
-assert.ok(infoWithUsername.includes('@lisi'));
+assert.ok(infoWithUsername.includes('李四 \\(@lisi\\) · 67890'));
+const batchInfo = buildMessageInfo({ from: { id: 1, first_name: 'Alice' } }, 3);
+assert.ok(batchInfo.includes('Alice · 1 · 3 条'));
 done('Guest message info formatting verified');
 
 // ------------------------------------------------------------------------------
@@ -243,24 +244,22 @@ assert.strictEqual(hit, '看简介');
 done('Sender nickname, username and profile keyword screening verified');
 
 // ------------------------------------------------------------------------------
-// 14. Bot API 7.11+ CopyTextButton & Stateful Block Toggle Keyboard
+// 14. Stateful Block Toggle Keyboard
 // ------------------------------------------------------------------------------
 const kbWithGuest = adminMessageKeyboard('5544332211');
-assert.strictEqual(kbWithGuest.inline_keyboard.length, 2);
+assert.strictEqual(kbWithGuest.inline_keyboard.length, 1);
 assert.deepStrictEqual(kbWithGuest.inline_keyboard[0], [
   { text: '回复', callback_data: 'reply:5544332211' },
   { text: '屏蔽', callback_data: 'blocktoggle:5544332211' },
 ]);
-assert.deepStrictEqual(kbWithGuest.inline_keyboard[1], [
-  { text: '复制客人 UID', copy_text: { text: '5544332211' } },
-]);
 assert.strictEqual(adminMessageKeyboard('5544332211', true).inline_keyboard[0][1].text, '解除屏蔽');
 
 const kbWithoutGuest = adminMessageKeyboard('');
-assert.strictEqual(kbWithoutGuest.inline_keyboard.length, 1);
-assert.strictEqual(kbWithoutGuest.inline_keyboard[0].length, 2);
-assert.deepStrictEqual(copyTextButton('x', 123), { text: 'x', copy_text: { text: '123' } });
-done('CopyTextButton markup and stateful block toggle keyboard verified');
+assert.deepStrictEqual(kbWithoutGuest.inline_keyboard[0], [
+  { text: '回复', callback_data: 'reply' },
+  { text: '屏蔽', callback_data: 'blocktoggle' },
+]);
+done('Stateful block toggle keyboard verified');
 
 // ------------------------------------------------------------------------------
 // 15. Service Message Detection

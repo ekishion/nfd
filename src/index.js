@@ -28,7 +28,7 @@ import {
 } from './cache.js';
 import { requestTelegram, sendMarkdown, leaveChat } from './telegram.js';
 import { getCommand, formatStartMessage, isServiceMessage } from './format.js';
-import { handleGuestMessage, getMappedGuestId } from './pipeline.js';
+import { handleGuestMessage, getMappedGuestId, flushStalePendingBatches } from './pipeline.js';
 import { ADMIN_COMMANDS, handleAdminMessage, handleGuestAdminCommand, onCallbackQuery } from './admin.js';
 
 let secretWarningLogged = false;
@@ -54,6 +54,7 @@ const LEGACY_KV_PREFIXES = [
   'pending-',
   'stat-',
   'backup-',
+  'notice-msg-',
 ];
 
 async function ensureKvFresh() {
@@ -314,5 +315,18 @@ async function unRegisterWebhook() {
 export default {
   async fetch(request, env, ctx) {
     return handleFetch(request, env, ctx);
+  },
+  // 定时兜底：补发被 Worker 生命周期中断的短时聚合批次（需在 wrangler 配置 triggers.crons）
+  async scheduled(event, env, ctx) {
+    if (env) Object.assign(globalThis, env);
+    await ensureKvFresh();
+    const task = flushStalePendingBatches().catch((err) => {
+      console.error(JSON.stringify({ error: 'flush-pending-batches-failed', message: err.message }));
+    });
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(task);
+    } else {
+      await task;
+    }
   },
 };

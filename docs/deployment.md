@@ -84,6 +84,18 @@ npx wrangler deploy
 
 ---
 
+## 可选：定时触发器（cron）
+
+短时消息聚合默认在 Worker 请求内等待（上限约 25 秒）。为防 Worker 提前回收导致批次遗漏，建议在 `wrangler.jsonc` 取消注释（或控制台添加 Cron 触发器），每分钟兜底补发到期的聚合批次：
+
+```jsonc
+"triggers": {
+  "crons": ["*/1 * * * *"]
+}
+```
+
+---
+
 ## 按需打包（构建裁剪）机制
 
 `node build.js` 从 `src/` 打包生成 `worker.js`。可选模块遵循「环境变量未配置就不参与打包」：构建时未命中的模块以等价 stub 替代，真实代码不进产物。

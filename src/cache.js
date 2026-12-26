@@ -170,27 +170,46 @@ export async function sendCooldownPlainText(chatId, key, text, cooldownMs, ident
 // 客人侧冷却提示短期保留 48 小时（Telegram 仅允许 Bot 删除 48 小时内的消息），供下次发言清理
 const NOTICE_TTL_SECONDS = 48 * 3600;
 
-async function rememberNoticeMessage(identityKey, chatId, messageId) {
-  const key = `notice-msg-${identityKey}-${chatId}-${messageId}`;
-  await kvPutJson(key, { chatId: String(chatId), messageId }, { expirationTtl: NOTICE_TTL_SECONDS });
+function noticeQueueKey(identityKey) {
+  return `notices-${identityKey}`;
 }
 
-// 客人再次发言时清理上一条机器人提示
+async function rememberNoticeMessage(identityKey, chatId, messageId) {
+  const key = noticeQueueKey(identityKey);
+  const cached = getMemoryCache(key);
+  const existing = Array.isArray(cached) ? cached : await kvGetJson(key, []);
+  const items = (Array.isArray(existing) ? existing : [])
+    .filter((item) => item?.messageId)
+    .concat({ chatId: String(chatId), messageId })
+    .slice(-20);
+  setMemoryCache(key, items, NOTICE_TTL_SECONDS * 1000);
+  await kvPutJson(key, items, { expirationTtl: NOTICE_TTL_SECONDS });
+}
+
+// 客人再次发言时清理上一条机器人提示（优先内存缓存，KV 单键读取避免 list 最终一致延迟）
 export async function flushNoticeMessages(identityKey, config = null) {
   if (!identityKey) return 0;
   if (!config) config = await getRuntimeConfig();
   if (config.auto_delete_notice === false) return 0;
 
-  const keys = await kvList(`notice-msg-${identityKey}-`, 100);
-  if (!keys.length) return 0;
-  await Promise.all(keys.map(async (k) => {
-    const record = await kvGetJson(k.name, null);
-    if (record?.chatId && record?.messageId) {
-      await deleteMessage({ chat_id: record.chatId, message_id: record.messageId });
+  const key = noticeQueueKey(identityKey);
+  const memItems = getMemoryCache(key);
+  const kvItems = await kvGetJson(key, []);
+  const merged = new Map();
+  for (const item of [
+    ...(Array.isArray(memItems) ? memItems : []),
+    ...(Array.isArray(kvItems) ? kvItems : []),
+  ]) {
+    if (item?.chatId && item?.messageId) {
+      merged.set(`${item.chatId}:${item.messageId}`, item);
     }
-    await kvDelete(k.name);
-  }));
-  return keys.length;
+  }
+  const items = [...merged.values()];
+  invalidateMemoryCache(key);
+  if (!items.length) return 0;
+  await Promise.all(items.map((item) => deleteMessage({ chat_id: item.chatId, message_id: item.messageId })));
+  await kvDelete(key);
+  return items.length;
 }
 
 // 论坛话题映射（正反双向 key）
