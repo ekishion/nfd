@@ -36,16 +36,14 @@
 | :--- | :--- |
 | `ENV_BOT_COMMANDS` | 自定义 `/` 命令菜单（`setMyCommands`），支持 JSON 数组或 `panel:控制面板,stats:统计数据` 简写；未配置不注册也不打包。指令名自动转小写，仅允许字母、数字、下划线（1-32 位） |
 
-### 构建开关、时区与远程数据源
+### 时区与远程数据源
 
 | 变量名 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `ENV_ENABLE_FRAUD_CHECK` | `true` | 设为 `false`/`0`/`off`/`no` 关闭诈骗库检测并裁剪出产物 |
 | `ENV_TIMEZONE` | `Asia/Shanghai` | 统计与时间展示时区（IANA 名称） |
 | `ENV_START_MESSAGE_URL` | - | `/start` 文案远程 URL（MarkdownV2），缺省用 `data/startMessage.md` |
 | `ENV_NOTIFICATION_URL` | - | 交易提醒远程 URL（MarkdownV2），缺省用 `data/notification.txt` |
-| `ENV_FRAUD_DB_URL` | 仓库内置 `data/fraud.db` | 诈骗 UID 名单远程 URL |
-| `ENV_KEYWORD_DB_URL` | 仓库内置 `data/keyword.db` | 关键词规则远程 URL，`/synckeywords` 的同步来源 |
+| `ENV_KEYWORD_DB_URL` | - | 可选。关键词规则远程 URL（每行一条，供 `/synckeywords` 同步）；未配置时仅使用 `/addkeyword` 维护的 KV 规则 |
 
 ## 运行时配置（面板管理）
 
@@ -90,7 +88,7 @@
 
 1. 另建一个报警群/频道。
 2. 配置 `ENV_FORWARD_CHAT_ID = 客服群ID`、`ENV_ALERT_CHAT_ID = -100999999999`。
-3. 正常留言进客服群，敏感词拦截、诈骗报警、危险文件记录进报警群。
+3. 正常留言进客服群，敏感词拦截与危险文件记录进报警群。
 
 ### 场景三：论坛群多话题路由
 
@@ -115,13 +113,14 @@
 - 普通文本：不分大小写子串匹配，如 `代充`、`换汇`、`收u`
 - 正则：`/pattern/flags` 格式，如匹配 TG 群链接 `/t\.me\/(?:joinchat|\+[a-zA-Z0-9_-]+)/i`、匹配引流联系方式 `/(?:vx|微信|v信)\s*[:：号]?\s*[a-zA-Z0-9_-]{5,}/i`
 - 匹配前先做反混淆清洗：去零宽字符、全角转半角、压缩空白；规则上限 200 字符
+- 规则通过 `/addkeyword`、`/delkeyword` 直接管理（存 KV）；如需批量同步，可自行托管文本文件并配置 `ENV_KEYWORD_DB_URL` 后用 `/synckeywords` 合并
 
 ## 数据文件
 
-- `data/fraud.db`：诈骗 UID 列表，每行一个，命中自动向管理员报警
-- `data/keyword.db`：敏感词与正则列表，`/synckeywords` 同步合并至 KV
 - `data/startMessage.md`：`/start` 欢迎文案，支持 `{username}` 占位符
 - `data/notification.txt`：定期交易安全提醒文案
+
+> 项目不再内置关键词/诈骗名单数据库：关键词规则请用 `/addkeyword` 自行添加，屏蔽客人请用 `/block`。
 
 ## 管理员指令
 
@@ -144,4 +143,4 @@
 | `/keywords` | `/keywords` | 查看当前生效的关键词与正则表达式列表 |
 | `/addkeyword` | `/addkeyword 词` 或 `/addkeyword /正则/i` | 新增拦截规则（即时生效，含语法检查） |
 | `/delkeyword` | `/delkeyword 规则` | 删除拦截规则 |
-| `/synckeywords` | `/synckeywords` | 从远程 `keyword.db` 同步关键词到 KV |
+| `/synckeywords` | `/synckeywords` | 从 `ENV_KEYWORD_DB_URL` 同步关键词到 KV（需先配置该变量） |

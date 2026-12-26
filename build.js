@@ -3,9 +3,7 @@
 // Bundles src/*.js into a single worker.js module
 //
 // 按需打包机制：
-// - 可选功能模块登记在 FEATURE_MODULES，支持两种模式：
-//   optIn  —— 配置任一 envs 即打包，未配置注入 stub（适合默认关闭的功能）
-//   optOut —— 默认打包，envs 显式设为 false/0/off/no 才裁剪（适合默认开启的功能）
+// - 可选功能模块登记在 FEATURE_MODULES：配置任一 envs 即打包，未配置注入 stub
 // - 构建期决定裁剪结果：node build.js [--all]
 //   --all / BUILD_ALL=true / NODE_ENV=test 时全量打包
 // ==============================================================================
@@ -20,12 +18,11 @@ const SRC_DIR = path.join(__dirname, 'src');
 const DATA_DIR = path.join(__dirname, 'data');
 const OUTPUT_FILE = path.join(__dirname, 'worker.js');
 
-// 可选功能模块注册表：新增可裁剪功能时在此登记 name / file / mode / envs / stub
+// 可选功能模块注册表：新增可裁剪功能时在此登记 name / file / envs / stub
 const FEATURE_MODULES = [
   {
     name: 'Bot 命令菜单',
     file: 'commands.js',
-    mode: 'optIn',
     envs: ['ENV_BOT_COMMANDS'],
     stub: `
 export async function registerBotCommands() {
@@ -36,31 +33,19 @@ export async function registerBotCommands() {
   {
     name: '论坛话题自动创建',
     file: 'forum.js',
-    mode: 'optIn',
     envs: ['ENV_ENABLE_FORUM_TOPICS'],
     stub: 'export async function resolveForumTopicThreadId() { return null; }',
   },
   {
     name: '远程自定义文案',
     file: 'remote-text.js',
-    mode: 'optIn',
     envs: ['ENV_START_MESSAGE_URL', 'ENV_NOTIFICATION_URL'],
     stub: `
 export async function fetchStartMessage(fallback) { return fallback; }
 export async function fetchNotificationText(fallback) { return fallback; }
 `,
   },
-  {
-    name: '诈骗库检测',
-    file: 'fraud.js',
-    mode: 'optOut',
-    envs: ['ENV_ENABLE_FRAUD_CHECK'],
-    stub: 'export async function isFraud() { return false; }',
-  },
 ];
-
-// 与 config.js 的 FEATURE_OFF_VALUES 保持一致
-const FEATURE_OFF_VALUES = ['false', '0', 'off', 'no'];
 
 function isEnvConfigured(envs) {
   return envs.some((name) => {
@@ -70,12 +55,7 @@ function isEnvConfigured(envs) {
 }
 
 function isFeatureActive(feature, isBuildAll) {
-  if (isBuildAll) return true;
-  if (feature.mode === 'optOut') {
-    const val = String(process.env[feature.envs[0]] || '').trim().toLowerCase();
-    return !FEATURE_OFF_VALUES.includes(val);
-  }
-  return isEnvConfigured(feature.envs);
+  return isBuildAll || isEnvConfigured(feature.envs);
 }
 
 function resolveActiveModules() {

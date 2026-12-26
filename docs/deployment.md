@@ -101,18 +101,16 @@ npx wrangler deploy
 
 `node build.js` 从 `src/` 打包生成 `worker.js`。可选模块遵循「环境变量未配置就不参与打包」：构建时未命中的模块以等价 stub 替代，真实代码不进产物。
 
-| 功能 | 开关变量 | 模式 | 裁剪后行为 |
-| :--- | :--- | :--- | :--- |
-| Bot 命令菜单 | `ENV_BOT_COMMANDS` | optIn | 不注册 `/` 菜单 |
-| 论坛话题 | `ENV_ENABLE_FORUM_TOPICS` | optIn | 不自动建话题，转发正常 |
-| 远程自定义文案 | `ENV_START_MESSAGE_URL` / `ENV_NOTIFICATION_URL` 任一 | optIn | 使用 `data/` 内置文案 |
-| 诈骗库检测 | `ENV_ENABLE_FRAUD_CHECK` | optOut | 命中诈骗库不再报警 |
+| 功能 | 开关变量 | 裁剪后行为 |
+| :--- | :--- | :--- |
+| Bot 命令菜单 | `ENV_BOT_COMMANDS` | 不注册 `/` 菜单 |
+| 论坛话题 | `ENV_ENABLE_FORUM_TOPICS` | 不自动建话题，转发正常 |
+| 远程自定义文案 | `ENV_START_MESSAGE_URL` / `ENV_NOTIFICATION_URL` 任一 | 使用 `data/` 内置文案 |
 
-- **optIn**：配置即打包，未配置注入 stub
-- **optOut**：默认打包，显式设为 `false`/`0`/`off`/`no` 才裁剪
+- 配置即打包，未配置注入 stub
 - 全量产物：`node build.js --all` 或 `BUILD_ALL=true`；`npm test` 会对裁剪与全量两种产物做语法检查与导入冒烟
 - 运行时变量无法唤醒已裁剪的模块，需重新构建部署
-- 新增可裁剪功能：在 `build.js` 的 `FEATURE_MODULES` 登记一条（name / file / mode / envs / stub），stub 导出名与签名须与真实模块一致
+- 新增可裁剪功能：在 `build.js` 的 `FEATURE_MODULES` 登记一条（name / file / envs / stub），stub 导出名与签名须与真实模块一致
 
 ---
 

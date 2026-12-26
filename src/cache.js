@@ -3,7 +3,7 @@
 // ==============================================================================
 
 import {
-  FRAUD_CACHE_TTL,
+  REMOTE_DB_CACHE_TTL,
   getKeywordDbUrl,
   getDefaultConfig,
   getForwardChatId,
@@ -377,7 +377,9 @@ export async function deleteQuickReply(tag) {
   await cachedKvPutJson('quick-replies-list', list.filter((t) => t !== cleanTag), 120000);
 }
 
-export async function fetchRemoteDb(url, ttl = FRAUD_CACHE_TTL) {
+export async function fetchRemoteDb(url, ttl = REMOTE_DB_CACHE_TTL) {
+  // 未配置远程源时安静降级：返回空列表，不发起请求也不报错
+  if (!url) return [];
   const cacheKey = `remote-${url}`;
   const cached = getMemoryCache(cacheKey);
   if (cached) return cached;

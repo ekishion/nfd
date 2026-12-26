@@ -29,7 +29,6 @@ import {
   trackGuestProfile,
   getGuestIdByTopic,
 } from './cache.js';
-import { isFraud } from './fraud.js';
 import { fetchNotificationText } from './remote-text.js';
 import { resolveForumTopicThreadId } from './forum.js';
 import {
@@ -437,15 +436,10 @@ export async function handleGuestDelivered(message, config = null) {
 export async function handleNotify(message, config = null) {
   if (!config) config = await getRuntimeConfig();
   const senderKey = getSenderKey(message);
-  const sourceChatId = String(message.chat.id);
   const alertChatId = config.alert_chat_id || getAdminUid();
   if (!alertChatId) return;
 
   const extra = config.alert_thread_id ? { message_thread_id: config.alert_thread_id } : {};
-
-  if (await isFraud(senderKey)) {
-    return sendMarkdown(alertChatId, `*诈骗库命中*\n${mdLine('UID', senderKey)}`, extra);
-  }
 
   if (!config.enable_notify) return;
 

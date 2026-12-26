@@ -12,7 +12,7 @@ export const BUILD_VERSION = 'dev';
 export const WEBHOOK = '/endpoint';
 export const PARSE_MODE = 'MarkdownV2';
 export const NOTIFY_INTERVAL = 3600 * 1000;
-export const FRAUD_CACHE_TTL = 30 * 60 * 1000;
+export const REMOTE_DB_CACHE_TTL = 30 * 60 * 1000;
 export const MESSAGE_MAP_TTL = 30 * 24 * 3600;
 // Workers waitUntil 墙钟上限约 30 秒，内联延迟需留出余量，超出部分由 scheduled 兜底
 export const MAX_INLINE_DELAY_SECONDS = 25;
@@ -102,19 +102,9 @@ export function getEnableForumTopics() {
   return getOptionalEnv('ENV_ENABLE_FORUM_TOPICS', 'false') === 'true';
 }
 
-// 可选功能的「默认开启」模式开关：显式设为 false/0/off/no 视为关闭（与 build.js FEATURE_OFF_VALUES 保持一致）
-const FEATURE_OFF_VALUES = ['false', '0', 'off', 'no'];
-
-export function isFeatureOff(name, fallback = 'true') {
-  return FEATURE_OFF_VALUES.includes(String(getOptionalEnv(name, fallback)).trim().toLowerCase());
-}
-
-export function getEnableFraudCheck() {
-  return !isFeatureOff('ENV_ENABLE_FRAUD_CHECK');
-}
-
+// 关键词远程数据源：无内置默认，未配置时降级为仅使用 KV 中 /addkeyword 维护的规则
 export function getKeywordDbUrl() {
-  return getOptionalEnv('ENV_KEYWORD_DB_URL', 'https://raw.githubusercontent.com/ekishion/nfd/main/data/keyword.db');
+  return getOptionalEnv('ENV_KEYWORD_DB_URL');
 }
 
 export function getNotificationUrl() {
