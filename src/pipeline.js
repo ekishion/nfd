@@ -15,6 +15,7 @@ import {
   kvPutJson,
   getRuntimeConfig,
   sendCooldownPlainText,
+  flushNoticeMessages,
   getGuestIdByTopic,
 } from './cache.js';
 import { resolveForumTopicThreadId } from './forum.js';
@@ -163,7 +164,16 @@ export async function handleGuestMessage(message) {
   const config = await getRuntimeConfig();
   const warningCooldown = config.command_warning_cooldown_ms;
 
-  const reject = (key, text) => sendCooldownPlainText(sourceChatId, `${key}-${senderKey}`, text, warningCooldown);
+  // 客人再次发言时清理此前机器人提示
+  await flushNoticeMessages(senderKey, config);
+
+  const reject = (key, text) => sendCooldownPlainText(
+    sourceChatId,
+    `${key}-${senderKey}`,
+    text,
+    warningCooldown,
+    senderKey,
+  );
 
   // 建档、审查与用户检查互不依赖，并行执行
   const needsBio = Boolean(config.screen_bio !== false || config.req_bio || config.block_bio_links);
@@ -225,7 +235,13 @@ async function processGuestMessage(message, config, userBio) {
       const text = violation.count >= config.violation_limit
         ? '多次发送不能转达的内容，这里暂时不能继续留言了喵。'
         : '这条留言含有暂时不能转达的词，人偶先收起来了喵。';
-      return sendCooldownPlainText(sourceChatId, `keyword-notice-${senderKey}`, text, config.command_warning_cooldown_ms);
+      return sendCooldownPlainText(
+        sourceChatId,
+        `keyword-notice-${senderKey}`,
+        text,
+        config.command_warning_cooldown_ms,
+        senderKey,
+      );
     }
     return;
   }
@@ -293,5 +309,6 @@ async function handleGuestDelivered(message, config) {
     `deliver-ack-${senderKey}`,
     '留言已经交给管理人啦，人偶会乖乖等回信喵。',
     config.user_ack_cooldown_ms,
+    senderKey,
   );
 }

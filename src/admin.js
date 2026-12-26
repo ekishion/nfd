@@ -10,6 +10,7 @@ import {
   cachedKvGetJson,
   cachedKvPutJson,
   sendCooldownPlainText,
+  flushNoticeMessages,
   getRuntimeConfig,
 } from './cache.js';
 import {
@@ -129,6 +130,8 @@ export async function handleAdminMessage(message, command) {
 export async function handleGuestAdminCommand(message, command) {
   const chatId = String(message.chat.id);
   const adminUid = getAdminUid();
+  const config = await getRuntimeConfig();
+  await flushNoticeMessages(chatId, config);
   if (adminUid) {
     await sendMarkdown(
       adminUid,
@@ -140,12 +143,12 @@ export async function handleGuestAdminCommand(message, command) {
       ].join('\n'),
     );
   }
-  const { command_warning_cooldown_ms } = await getRuntimeConfig();
   return sendCooldownPlainText(
     chatId,
     `warn-admin-cmd-${chatId}`,
     '这个指令是人偶管理人用的喵，请直接发送你想留言的内容即可。',
-    command_warning_cooldown_ms,
+    config.command_warning_cooldown_ms,
+    chatId,
   );
 }
 

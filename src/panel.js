@@ -49,6 +49,7 @@ const KEY_PAGES = {
   keyword_violation_ttl_seconds: 'content',
   notice_admin: 'content',
   notice_user: 'content',
+  auto_delete_notice: 'forwarding',
   user_ack_cooldown_ms: 'forwarding',
   flood_protect: 'security',
   flood_limit: 'security',
@@ -67,7 +68,7 @@ const PANEL_PAGES = {
       '请选择要配置的二级功能模块：',
       '1\\. *访客门槛设置* \\- 用户名、头像、简介必填与外链拦截',
       '2\\. *内容审查设置* \\- 敏感词库、简介审查、昵称审查与拉黑阈值',
-      '3\\. *转发通知设置* \\- 留言回执冷却',
+      '3\\. *转发通知设置* \\- 自动删除提示与回执冷却',
       '4\\. *频控安全设置* \\- 防刷频控、静音时长与危险文件',
     ],
     rows: () => [
@@ -139,12 +140,14 @@ const PANEL_PAGES = {
     name: '转发通知设置',
     back: 'main',
     lines: (config) => [
+      `• *自动删除客人提示:* ${onOffMd(config.auto_delete_notice !== false)}`,
       `• *留言回执冷却:* \`${config.user_ack_cooldown_ms / 1000} 秒\``,
       '',
-      '_点击下方按钮可调节回执冷却：_',
+      '_点击下方按钮可切换自动删除或调节回执冷却：_',
     ],
     rows: (config) => [
       [
+        { text: btnLabel('自动删除提示', config.auto_delete_notice !== false), callback_data: 'setting:toggle:auto_delete_notice' },
         { text: `回执冷却: ${config.user_ack_cooldown_ms / 1000}s`, callback_data: 'setting:cycle:user_ack_cooldown_ms' },
       ],
     ],

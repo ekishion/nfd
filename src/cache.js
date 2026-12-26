@@ -12,7 +12,7 @@ import {
   asArray,
 } from './config.js';
 import { getMemoryCache, setMemoryCache, invalidateMemoryCache } from './memory-cache.js';
-import { sendPlainText, requestTelegram } from './telegram.js';
+import { sendPlainText, requestTelegram, deleteMessage } from './telegram.js';
 
 export function getKv() {
   return typeof nfd !== 'undefined' ? nfd : null;
@@ -154,10 +154,43 @@ async function checkCooldown(key, cooldownMs) {
   return true;
 }
 
-export async function sendCooldownPlainText(chatId, key, text, cooldownMs) {
+export async function sendCooldownPlainText(chatId, key, text, cooldownMs, identityKey = null) {
   const allowed = await checkCooldown(key, cooldownMs);
   if (!allowed) return null;
-  return sendPlainText(chatId, text);
+  const sent = await sendPlainText(chatId, text);
+  if (identityKey && sent?.ok && sent.result?.message_id) {
+    const config = await getRuntimeConfig();
+    if (config.auto_delete_notice !== false) {
+      await rememberNoticeMessage(identityKey, chatId, sent.result.message_id);
+    }
+  }
+  return sent;
+}
+
+// 客人侧冷却提示短期保留 48 小时（Telegram 仅允许 Bot 删除 48 小时内的消息），供下次发言清理
+const NOTICE_TTL_SECONDS = 48 * 3600;
+
+async function rememberNoticeMessage(identityKey, chatId, messageId) {
+  const key = `notice-msg-${identityKey}-${chatId}-${messageId}`;
+  await kvPutJson(key, { chatId: String(chatId), messageId }, { expirationTtl: NOTICE_TTL_SECONDS });
+}
+
+// 客人再次发言时清理上一条机器人提示
+export async function flushNoticeMessages(identityKey, config = null) {
+  if (!identityKey) return 0;
+  if (!config) config = await getRuntimeConfig();
+  if (config.auto_delete_notice === false) return 0;
+
+  const keys = await kvList(`notice-msg-${identityKey}-`, 100);
+  if (!keys.length) return 0;
+  await Promise.all(keys.map(async (k) => {
+    const record = await kvGetJson(k.name, null);
+    if (record?.chatId && record?.messageId) {
+      await deleteMessage({ chat_id: record.chatId, message_id: record.messageId });
+    }
+    await kvDelete(k.name);
+  }));
+  return keys.length;
 }
 
 // 论坛话题映射（正反双向 key）

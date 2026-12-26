@@ -24,6 +24,7 @@ import {
   kvGetJson,
   kvDelete,
   listAllKvKeys,
+  flushNoticeMessages,
 } from './cache.js';
 import { requestTelegram, sendMarkdown, leaveChat } from './telegram.js';
 import { getCommand, formatStartMessage, isServiceMessage } from './format.js';
@@ -268,6 +269,7 @@ async function onMessage(message) {
     if (isPrivateAdminChat || isSenderAdmin) {
       return sendMarkdown(message.chat.id, ADMIN_GREETING);
     }
+    await flushNoticeMessages(chatId);
     return sendMarkdown(message.chat.id, formatStartMessage(DEFAULT_START_MESSAGE, message.from || {}));
   }
 
