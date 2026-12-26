@@ -1,15 +1,10 @@
 // ==============================================================================
-// src/pipeline.js - 消息缓冲、延迟聚合与批量转达
+// src/pipeline.js - 客人消息审查与转达
 // ==============================================================================
 
 import {
   MESSAGE_MAP_TTL,
-  NOTIFY_INTERVAL,
-  MAX_INLINE_DELAY_SECONDS,
-  DEFAULT_NOTIFICATION,
-  getAdminUid,
   getForwardChatId,
-  sleep,
 } from './config.js';
 import {
   getMemoryCache,
@@ -18,18 +13,10 @@ import {
 import {
   kvGetJson,
   kvPutJson,
-  kvGetText,
-  kvPutText,
-  kvList,
-  kvDelete,
   getRuntimeConfig,
-  incrementStat,
   sendCooldownPlainText,
-  getGuestTag,
-  trackGuestProfile,
   getGuestIdByTopic,
 } from './cache.js';
-import { fetchNotificationText } from './remote-text.js';
 import { resolveForumTopicThreadId } from './forum.js';
 import {
   sendMarkdown,
@@ -78,7 +65,7 @@ async function recordDelivery(messageId, senderKey, isLast, forwardChatId) {
   if (isLast) await rememberKeyboardMessage(senderKey, forwardChatId, messageId);
 }
 
-// 放行此前被关键词拦截的批次：把原消息补转达到转发会话并挂上管理键盘
+// 放行此前被关键词拦截的留言：把原消息补转达到转发会话并挂上管理键盘
 export async function releaseBlockedMessages(snapshot, config = null) {
   if (!config) config = await getRuntimeConfig();
   const forwardChatId = config.forward_chat_id || getForwardChatId();
@@ -86,8 +73,7 @@ export async function releaseBlockedMessages(snapshot, config = null) {
 
   const senderKey = snapshot.senderKey;
   const threadParam = config.forward_thread_id ? { message_thread_id: config.forward_thread_id } : {};
-  const guestTag = await getGuestTag(senderKey);
-  const guestLabel = `${snapshot.senderName || senderKey}${guestTag ? ` [${guestTag}]` : ''} (${senderKey})`;
+  const guestLabel = `${snapshot.senderName || senderKey} (${senderKey})`;
   await sendMarkdown(
     forwardChatId,
     [
@@ -177,22 +163,17 @@ export async function handleGuestMessage(message) {
   const config = await getRuntimeConfig();
   const warningCooldown = config.command_warning_cooldown_ms;
 
-  const reject = async (key, text, stat = null) => {
-    if (stat) await incrementStat(stat);
-    return sendCooldownPlainText(sourceChatId, `${key}-${senderKey}`, text, warningCooldown);
-  };
+  const reject = (key, text) => sendCooldownPlainText(sourceChatId, `${key}-${senderKey}`, text, warningCooldown);
 
-  // 建档、统计与用户检查互不依赖，并行执行
+  // 建档、审查与用户检查互不依赖，并行执行
   const needsBio = Boolean(config.screen_bio !== false || config.req_bio || config.block_bio_links);
   const [isBlocked, userBio] = await Promise.all([
     isUserBlocked(senderKey),
     needsBio ? getUserBio(senderKey) : Promise.resolve(''),
-    incrementStat('guest-message'),
   ]);
-  trackGuestProfile(message, senderKey, { bio: userBio });
 
   if (isBlocked) {
-    return reject('blocked-notice', '这里暂时不能继续留言了喵。', 'blocked-user-message');
+    return reject('blocked-notice', '这里暂时不能继续留言了喵。');
   }
 
   // 防刷屏频控
@@ -203,137 +184,43 @@ export async function handleGuestMessage(message) {
 
   // 危险文件拦截
   if (config.block_executables && isDangerousDocument(message)) {
-    return reject('exec-block', '抱歉，为了系统安全，不能转达可执行程序或安装包文件喵。', 'executable-blocked');
+    return reject('exec-block', '抱歉，为了系统安全，不能转达可执行程序或安装包文件喵。');
   }
 
   if (config.req_username && !message.from?.username) {
-    return reject('no-username', '请先在 Telegram 设置用户名（Username / @xxx）后再留言喵。', 'no-username-blocked');
+    return reject('no-username', '请先在 Telegram 设置用户名（Username / @xxx）后再留言喵。');
   }
 
   if (config.req_photo) {
     const hasPhoto = await checkUserHasPhoto(senderKey);
     if (!hasPhoto) {
-      return reject('no-photo', '请先在 Telegram 设置个人头像后再留言喵。', 'no-photo-blocked');
+      return reject('no-photo', '请先在 Telegram 设置个人头像后再留言喵。');
     }
   }
 
   if (config.req_bio && !userBio) {
-    return reject('no-bio', '请先在 Telegram 设置个人简介（Bio）后再留言喵。', 'no-bio-blocked');
+    return reject('no-bio', '请先在 Telegram 设置个人简介（Bio）后再留言喵。');
   }
 
   if (config.block_bio_links && hasBioLinks(userBio)) {
-    return reject('bio-links', '抱歉，个人简介中包含引流或外链信息，暂不能转达留言喵。', 'bio-links-blocked');
+    return reject('bio-links', '抱歉，个人简介中包含引流或外链信息，暂不能转达留言喵。');
   }
 
-  if (config.delay_seconds > 0) {
-    return handleDelayedGuestMessage(message, config);
-  }
-
-  return processGuestMessageBatch([message], config);
+  return processGuestMessage(message, config, userBio);
 }
 
-// 延迟批次：每条消息存独立 key（写入天然原子，并发到达不会互相覆盖），
-// pending-token-<sender> 作为批次认领凭据；旧版整批 key 不再读取，随原 TTL 自行过期
-const PENDING_TTL_SECONDS = 300;
-const CLAIM_TTL_SECONDS = 120;
-const CLAIM_STALE_MS = 60 * 1000; // 认领超时视为处理方已失联，scheduled 可接管
-
-function pendingMsgKey(senderKey, messageId) {
-  return `pending-msgs-${senderKey}-${messageId}`;
-}
-
-function pendingTokenKey(senderKey) {
-  return `pending-token-${senderKey}`;
-}
-
-// 尽力互斥：KV 是最终一致的，写入认领值后回读确认并不能严格证明独占，
-// 极端并发窗口内仍可能双发——重复转达比丢留言可接受。
-// CLAIM_TTL 故意大于 CLAIM_STALE_MS：认领值要先活过过期线，cron 才能凭它判断处理方是否失联
-async function flushPendingBatch(senderKey, config) {
-  const tokenKey = pendingTokenKey(senderKey);
-  const claim = `claim:${Date.now()}`;
-  await kvPutJson(tokenKey, claim, { expirationTtl: CLAIM_TTL_SECONDS });
-  if ((await kvGetJson(tokenKey, null)) !== claim) return;
-
-  const keys = await kvList(`pending-msgs-${senderKey}-`, 50);
-  const batch = [];
-  const claimedKeys = [];
-  await Promise.all(keys.map(async (k) => {
-    const msg = await kvGetJson(k.name, null);
-    if (msg?.message_id) {
-      batch.push(msg);
-      claimedKeys.push(k.name);
-    }
-  }));
-  if (!batch.length) return;
-
-  // 按消息时间与 ID 排序，保证转达顺序与客人发送顺序一致
-  batch.sort((a, b) => (Number(a.date) || 0) - (Number(b.date) || 0) || (Number(a.message_id) || 0) - (Number(b.message_id) || 0));
-  await processGuestMessageBatch(batch, config);
-  // 处理完成后才删 key（at-least-once）：中途崩溃整批留在 KV，由 scheduled 补发，
-  // 代价是已转达的消息可能重复一次
-  await Promise.all(claimedKeys.map((key) => kvDelete(key)));
-}
-
-async function handleDelayedGuestMessage(message, config) {
-  // 批次按发送者拆分，避免监听群里不同成员的消息混入同一批
+async function processGuestMessage(message, config, userBio) {
   const senderKey = getSenderKey(message);
-  const tokenKey = pendingTokenKey(senderKey);
-
-  await kvPutJson(pendingMsgKey(senderKey, message.message_id), message, { expirationTtl: PENDING_TTL_SECONDS });
-  const token = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  await kvPutJson(tokenKey, token, { expirationTtl: PENDING_TTL_SECONDS });
-
-  // 攒满一批提前转达（KV list 有最终一致延迟，少算时由下方超时兜底）
-  const listed = await kvList(`pending-msgs-${senderKey}-`, 50);
-  if (listed.length >= 10) {
-    return flushPendingBatch(senderKey, config);
-  }
-
-  // Worker waitUntil 墙钟有限，内联最多等 MAX_INLINE_DELAY_SECONDS；若 isolate 提前被回收，
-  // 遗留批次由 scheduled 触发 flushStalePendingBatches 兜底补发
-  await sleep(Math.min(config.delay_seconds, MAX_INLINE_DELAY_SECONDS) * 1000);
-
-  // token 已被更新的消息刷新（由它负责转达），或批次已被认领
-  if ((await kvGetJson(tokenKey, null)) !== token) return;
-  return flushPendingBatch(senderKey, config);
-}
-
-async function processGuestMessageBatch(messages, config = null) {
-  if (!messages || !messages.length) return;
-  if (!config) config = await getRuntimeConfig();
-
-  const firstMessage = messages[0];
-  const senderKey = getSenderKey(firstMessage);
-  const sourceChatId = String(firstMessage.chat.id);
+  const sourceChatId = String(message.chat.id);
   const forwardChatId = config.forward_chat_id || getForwardChatId();
 
-  const isBlocked = await isUserBlocked(senderKey);
-  if (isBlocked) {
-    await incrementStat('blocked-user-message');
-    return;
-  }
-
-  let blockedResult = null;
-  let violatingMessage = null;
-  const userBio = config?.screen_bio !== false ? await getUserBio(senderKey) : '';
-  for (const msg of messages) {
-    const match = await findBlockedKeyword(msg, config, userBio);
-    if (match && match.matched) {
-      blockedResult = match;
-      violatingMessage = msg;
-      break;
-    }
-  }
-
+  const blockedResult = await findBlockedKeyword(message, config, userBio);
   if (blockedResult) {
-    const targetMsg = violatingMessage || firstMessage;
-    const violation = await recordKeywordViolation(targetMsg, blockedResult.rule, config);
+    const violation = await recordKeywordViolation(message, blockedResult.rule, config);
     if (config.auto_block && violation.count >= config.violation_limit) {
       await setUserBlocked(senderKey, true);
-      await incrementStat('keyword-auto-blocked');
     }
-    await notifyKeywordBlocked(targetMsg, blockedResult, violation, config, messages);
+    await notifyKeywordBlocked(message, blockedResult, violation, config);
     if (config.notice_user) {
       const text = violation.count >= config.violation_limit
         ? '多次发送不能转达的内容，这里暂时不能继续留言了喵。'
@@ -351,140 +238,60 @@ async function processGuestMessageBatch(messages, config = null) {
   let targetThreadId = config.forward_thread_id || null;
 
   // Auto-create Forum Topic if enabled for supergroup（可选功能模块，见 src/forum.js）
-  const forumThreadId = await resolveForumTopicThreadId(config, firstMessage, senderKey, forwardChatId);
+  const forumThreadId = await resolveForumTopicThreadId(config, message, senderKey, forwardChatId);
   if (forumThreadId) {
     targetThreadId = forumThreadId;
   }
 
   const threadParam = targetThreadId ? { message_thread_id: targetThreadId } : {};
-  const guestTag = await getGuestTag(senderKey);
-  const infoReq = await sendMarkdown(
-    forwardChatId,
-    buildMessageInfo(firstMessage, messages.length, guestTag),
-    threadParam,
-  );
+  const infoReq = await sendMarkdown(forwardChatId, buildMessageInfo(message), threadParam);
   if (infoReq.ok) {
     await rememberMessageMap(infoReq.result.message_id, senderKey);
   }
 
-  let deliveredAny = false;
-  for (let i = 0; i < messages.length; i++) {
-    const msg = messages[i];
-    const isLast = i === messages.length - 1;
-    const extra = {
-      ...threadParam,
-      ...(isLast ? { reply_markup: adminMessageKeyboard(senderKey, isBlocked) } : {}),
-    };
-
-    const copyReq = await copyMessage({
-      chat_id: forwardChatId,
-      from_chat_id: msg.chat.id,
-      message_id: msg.message_id,
-      ...extra,
-    });
-
-    if (copyReq.ok) {
-      deliveredAny = true;
-      await recordDelivery(copyReq.result?.message_id, senderKey, isLast, forwardChatId);
-      continue;
-    }
-
-    const forwardReq = await forwardMessage({
-      chat_id: forwardChatId,
-      from_chat_id: msg.chat.id,
-      message_id: msg.message_id,
-      ...threadParam,
-    });
-
-    if (forwardReq.ok) {
-      deliveredAny = true;
-      await recordDelivery(forwardReq.result?.message_id, senderKey, isLast, forwardChatId);
-      continue;
-    }
-
-    await sendMarkdown(
-      forwardChatId,
-      [
-        '*人偶转达失败*',
-        mdLine('用户ID', senderKey),
-        mdLine('错误', forwardReq.description || copyReq.description || 'Unknown error'),
-      ].join('\n'),
-      threadParam,
-    );
+  const copyReq = await copyMessage({
+    chat_id: forwardChatId,
+    from_chat_id: message.chat.id,
+    message_id: message.message_id,
+    ...threadParam,
+    reply_markup: adminMessageKeyboard(senderKey, false),
+  });
+  if (copyReq.ok) {
+    await recordDelivery(copyReq.result?.message_id, senderKey, true, forwardChatId);
+    await handleGuestDelivered(message, config);
+    return;
   }
 
-  if (deliveredAny) {
-    await handleGuestDelivered(firstMessage, config);
+  const forwardReq = await forwardMessage({
+    chat_id: forwardChatId,
+    from_chat_id: message.chat.id,
+    message_id: message.message_id,
+    ...threadParam,
+  });
+  if (forwardReq.ok) {
+    await recordDelivery(forwardReq.result?.message_id, senderKey, true, forwardChatId);
+    await handleGuestDelivered(message, config);
+    return;
   }
+
+  await sendMarkdown(
+    forwardChatId,
+    [
+      '*人偶转达失败*',
+      mdLine('用户ID', senderKey),
+      mdLine('错误', forwardReq.description || copyReq.description || 'Unknown error'),
+    ].join('\n'),
+    threadParam,
+  );
 }
 
-async function handleGuestDelivered(message, config = null) {
-  if (!config) config = await getRuntimeConfig();
+async function handleGuestDelivered(message, config) {
   const senderKey = getSenderKey(message);
   const sourceChatId = String(message.chat.id);
-
-  if (config.away_mode) {
-    const awayMsg = config.away_message || '人偶现在外出中，稍后会尽快回复您的留言喵。';
-    await sendCooldownPlainText(sourceChatId, `away-notice-${senderKey}`, awayMsg, 1800000); // 30 minutes cooldown
-  }
-
   await sendCooldownPlainText(
     sourceChatId,
     `deliver-ack-${senderKey}`,
     '留言已经交给管理人啦，人偶会乖乖等回信喵。',
     config.user_ack_cooldown_ms,
   );
-  await handleNotify(message, config);
-}
-
-async function handleNotify(message, config = null) {
-  if (!config) config = await getRuntimeConfig();
-  const senderKey = getSenderKey(message);
-  const alertChatId = config.alert_chat_id || getAdminUid();
-  if (!alertChatId) return;
-
-  const extra = config.alert_thread_id ? { message_thread_id: config.alert_thread_id } : {};
-
-  if (!config.enable_notify) return;
-
-  const lastMsgTime = Number(await kvGetText(`lastmsg-${senderKey}`, '0'));
-  if (!lastMsgTime || Date.now() - lastMsgTime > NOTIFY_INTERVAL) {
-    // 提醒节流键自带过期（覆盖提醒间隔余量），避免无限累积
-    await kvPutText(`lastmsg-${senderKey}`, String(Date.now()), { expirationTtl: 25 * 3600 });
-    const notification = await fetchNotificationText(DEFAULT_NOTIFICATION);
-    return sendMarkdown(alertChatId, notification, extra);
-  }
-}
-
-// 兜底清理：内联延迟等待被 Worker 生命周期中断时，遗留的待处理消息由 scheduled 触发补发
-export async function flushStalePendingBatches(config = null) {
-  if (!config) config = await getRuntimeConfig();
-  const staleAfterMs = (Math.max(config.delay_seconds || 0, MAX_INLINE_DELAY_SECONDS) + 10) * 1000;
-  const keys = await kvList('pending-msgs-', 500);
-  if (!keys.length) return;
-
-  // 按发送者聚合，key 名不参与身份解析
-  const loaded = await Promise.all(keys.map(async (k) => ({ key: k.name, msg: await kvGetJson(k.name, null) })));
-  const groups = new Map();
-  for (const item of loaded) {
-    if (!item.msg?.message_id) continue;
-    const senderKey = getSenderKey(item.msg);
-    if (!groups.has(senderKey)) groups.set(senderKey, []);
-    groups.get(senderKey).push(item);
-  }
-
-  for (const [senderKey, items] of groups) {
-    const oldestMs = Math.min(...items.map((it) => (it.msg.date ? Number(it.msg.date) * 1000 : Date.now())));
-    if (Date.now() - oldestMs < staleAfterMs) continue;
-
-    // token 为空也要兜底：处理方可能在「写完消息 key、还没写 token」
-    // 或「认领已过期」时崩溃，此时消息 key 还在 KV 里
-    const tokenState = await kvGetJson(pendingTokenKey(senderKey), null);
-    if (tokenState?.startsWith('claim:')) {
-      const claimedAt = Number(tokenState.split(':')[1]) || 0;
-      if (Date.now() - claimedAt < CLAIM_STALE_MS) continue; // 认领方仍在处理
-    }
-
-    await flushPendingBatch(senderKey, config);
-  }
 }

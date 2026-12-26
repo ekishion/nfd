@@ -11,8 +11,6 @@ import {
   kvPutJson,
   kvGetText,
   kvPutText,
-  incrementStat,
-  fetchKeywordDb,
   getRuntimeConfig,
 } from './cache.js';
 import { requestTelegram, getChat, sendMarkdown } from './telegram.js';
@@ -57,7 +55,6 @@ export async function checkFloodLimit(chatId, config) {
     const muteExpires = now + muteSeconds * 1000;
     setMemoryCache(muteKey, muteExpires, muteSeconds * 1000);
     await kvPutText(muteKey, String(muteExpires), { expirationTtl: muteSeconds });
-    await incrementStat('flood-blocked');
     return { blocked: true, remainingSeconds: muteSeconds, triggeredNow: true };
   }
 
@@ -118,10 +115,7 @@ export async function getKeywordRules() {
   if (cached) return cached;
 
   const fromKv = await cachedKvGetJson('keyword-rules', 120000, []);
-  const fromDb = await fetchKeywordDb();
-  const rawList = Array.from(new Set([...asArray(fromDb), ...asArray(fromKv)]));
-
-  const parsedRules = rawList.map(parseKeywordRule).filter(Boolean);
+  const parsedRules = asArray(fromKv).map(parseKeywordRule).filter(Boolean);
   setMemoryCache(cacheKey, parsedRules, 60000);
   return parsedRules;
 }
@@ -187,8 +181,7 @@ export async function getBlockedSnapshot(snapshotId) {
   return kvGetJson(`blocked-msg-${snapshotId}`, null);
 }
 
-export async function notifyKeywordBlocked(message, matchResult, violation, config, batchMessages = null) {
-  await incrementStat('keyword-blocked');
+export async function notifyKeywordBlocked(message, matchResult, violation, config) {
   const ruleName = matchResult.rule;
   const snippet = matchResult.snippet || '';
   const senderName = buildUserName(message.from || {});
@@ -222,7 +215,6 @@ export async function notifyKeywordBlocked(message, matchResult, violation, conf
 
   // 留存拦截快照供管理员查看原文/误拦放行（7 天后自动过期）
   const snapshotId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-  const snapshotMessages = Array.isArray(batchMessages) && batchMessages.length ? batchMessages : [message];
   await kvPutJson(`blocked-msg-${snapshotId}`, {
     id: snapshotId,
     senderKey,
@@ -232,7 +224,7 @@ export async function notifyKeywordBlocked(message, matchResult, violation, conf
     violationCount: violation.count,
     blockedAt: Date.now(),
     expiresAt: Date.now() + BLOCKED_SNAPSHOT_TTL_SECONDS * 1000,
-    messages: snapshotMessages.map(summarizeBlockedMessage),
+    messages: [summarizeBlockedMessage(message)],
   }, { expirationTtl: BLOCKED_SNAPSHOT_TTL_SECONDS });
 
   const extra = config.alert_thread_id ? { message_thread_id: config.alert_thread_id } : {};

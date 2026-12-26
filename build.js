@@ -21,29 +21,10 @@ const OUTPUT_FILE = path.join(__dirname, 'worker.js');
 // 可选功能模块注册表：新增可裁剪功能时在此登记 name / file / envs / stub
 const FEATURE_MODULES = [
   {
-    name: 'Bot 命令菜单',
-    file: 'commands.js',
-    envs: ['ENV_BOT_COMMANDS'],
-    stub: `
-export async function registerBotCommands() {
-  await requestTelegram('deleteMyCommands').catch(() => {});
-}
-`,
-  },
-  {
     name: '论坛话题自动创建',
     file: 'forum.js',
     envs: ['ENV_ENABLE_FORUM_TOPICS'],
     stub: 'export async function resolveForumTopicThreadId() { return null; }',
-  },
-  {
-    name: '远程自定义文案',
-    file: 'remote-text.js',
-    envs: ['ENV_START_MESSAGE_URL', 'ENV_NOTIFICATION_URL'],
-    stub: `
-export async function fetchStartMessage(fallback) { return fallback; }
-export async function fetchNotificationText(fallback) { return fallback; }
-`,
   },
 ];
 
@@ -115,12 +96,8 @@ function bundle() {
   ].join('\n');
 
   let defaultStartMsg = '';
-  let defaultNotifyMsg = '';
   try {
     defaultStartMsg = fs.readFileSync(path.join(DATA_DIR, 'startMessage.md'), 'utf8').trim();
-  } catch {}
-  try {
-    defaultNotifyMsg = fs.readFileSync(path.join(DATA_DIR, 'notification.txt'), 'utf8').trim();
   } catch {}
 
   const contents = [];
@@ -146,7 +123,6 @@ function bundle() {
     // config.js 内联数据文件内容与构建版本号
     if (file === 'config.js') {
       code = code.replace(/import\s+defaultStartMessage\s+from\s+['"].*?['"];?/g, `const defaultStartMessage = ${JSON.stringify(defaultStartMsg)};`);
-      code = code.replace(/import\s+defaultNotification\s+from\s+['"].*?['"];?/g, `const defaultNotification = ${JSON.stringify(defaultNotifyMsg)};`);
       code = code.replace(/export const BUILD_VERSION = 'dev';/, `export const BUILD_VERSION = ${JSON.stringify(buildVersion)};`);
     }
 

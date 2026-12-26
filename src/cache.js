@@ -1,21 +1,17 @@
 // ==============================================================================
-// src/cache.js - 内存缓存封装、KV 读写与远程数据管理
+// src/cache.js - 内存缓存封装、KV 读写与运行时配置
 // ==============================================================================
 
 import {
-  REMOTE_DB_CACHE_TTL,
-  getKeywordDbUrl,
   getDefaultConfig,
   getForwardChatId,
   getForwardThreadId,
   getAlertChatId,
   getAlertThreadId,
   getEnableForumTopics,
-  getTimezone,
   asArray,
 } from './config.js';
-import { getMemoryCache, setMemoryCache, invalidateMemoryCache, clearMemoryCache } from './memory-cache.js';
-import { getStatDateKey, utcDateKey } from './format.js';
+import { getMemoryCache, setMemoryCache, invalidateMemoryCache } from './memory-cache.js';
 import { sendPlainText, requestTelegram } from './telegram.js';
 
 export function getKv() {
@@ -117,61 +113,6 @@ export async function updateRuntimeConfig(patch) {
   return getRuntimeConfig();
 }
 
-// 统计按今日日期分 key（48h 过期自动回收），/stats 与面板展示真正的「今日」数据
-export async function incrementStat(name, step = 1) {
-  const dateKey = getStatDateKey(new Date(), getTimezone());
-  const key = `stat-${name}-${dateKey}`;
-  const current = Number(await kvGetText(key, '0'));
-  await kvPutText(key, String(current + step), { expirationTtl: 2 * 24 * 3600 });
-}
-
-async function getStatCount(name, dateKey = getStatDateKey(new Date(), getTimezone())) {
-  const count = Number(await kvGetText(`stat-${name}-${dateKey}`, '0'));
-  return count || Number(await kvGetText(`stat-${name}-${utcDateKey()}`, '0'));
-}
-
-// 今日统计指标与展示名称：收集与 /stats 展示共用一份清单
-export const DAILY_STATS = [
-  ['guest-message', '收到客人留言'],
-  ['admin-replied', '管理人已回信'],
-  ['blocked-user-message', '静音名单拦截'],
-  ['keyword-blocked', '敏感词规则拦截'],
-  ['keyword-auto-blocked', '敏感词自动拉黑'],
-  ['no-username-blocked', '无用户名拦截'],
-  ['no-photo-blocked', '无头像拦截'],
-  ['no-bio-blocked', '无简介拦截'],
-  ['bio-links-blocked', '简介外链拦截'],
-  ['executable-blocked', '危险文件拦截'],
-  ['flood-blocked', '频控静音触发'],
-  ['guest-command-warning', '误触指令提醒'],
-];
-
-// 今日统计一次取全：/stats 与面板快捷统计共用同一口径
-export async function collectDailyStats() {
-  const dateKey = getStatDateKey(new Date(), getTimezone());
-  const counts = await Promise.all(DAILY_STATS.map(([name]) => getStatCount(name, dateKey)));
-  return { dateKey, ...Object.fromEntries(DAILY_STATS.map(([name], i) => [name, counts[i]])) };
-}
-
-const KV_CLEAN_PREFIXES = {
-  cache: ['cd-', 'lastmsg-', 'flood-mute-', 'has-photo-', 'user-bio-', 'backup-', 'keyword-violation-', 'blocked-msg-', 'pending-msgs-', 'pending-token-', 'force-reply-', 'last-reply-'],
-  stats: ['stat-'],
-  profiles: ['profile-', 'guest-tag-'],
-  maps: ['msg-map-', 'kb-msg-', 'force-reply-', 'last-reply-'],
-  topics: ['guest-topic-', 'topic-guest-'],
-  blocklist: ['isblocked-'],
-};
-
-const KV_TYPE_NAMES = {
-  cache: '临时缓存与频控记录',
-  stats: '运行统计数据',
-  profiles: '访客画像与标签',
-  maps: '消息映射记录',
-  topics: '论坛话题映射',
-  blocklist: '静音名单',
-  all: '全部 KV 数据',
-};
-
 // 遍历列出指定前缀的所有 KV Key（处理多页 cursor 分页）
 export async function listAllKvKeys(prefix = '', maxKeys = 2000) {
   const kv = getKv();
@@ -194,32 +135,9 @@ export async function listAllKvKeys(prefix = '', maxKeys = 2000) {
   return results;
 }
 
-// 远程 KV 数据分类清理工具
-export async function cleanKvData(type = 'cache') {
-  if (!getKv()) {
-    clearMemoryCache();
-    return { ok: false, error: 'no-kv', count: 0 };
-  }
-  const allKeys = await listAllKvKeys();
-  const prefixes = KV_CLEAN_PREFIXES[type];
-  const targets = prefixes ? allKeys.filter((k) => prefixes.some((p) => k.startsWith(p))) : allKeys;
-  await Promise.all(targets.map((k) => kvDelete(k)));
-  clearMemoryCache();
-  return { ok: true, count: targets.length, type };
-}
-
-// 清理结果统一文案（/clearkv 与面板清理按钮共用）
-export function formatCleanKvResult(type, result) {
-  if (!result.ok) {
-    return result.error === 'no-kv' ? '未检测到远程 KV 数据库绑定（nfd），无需清理喵。' : '清理失败喵。';
-  }
-  const name = KV_TYPE_NAMES[type] || type;
-  return result.count > 0 ? `已成功清理 ${result.count} 条${name}喵！` : `当前没有需要清理的${name}喵。`;
-}
-
 async function checkCooldown(key, cooldownMs) {
   const now = Date.now();
-  // KV 与内存缓存统一用 cd- 前缀，/clearkv cache 靠该前缀即可清掉全部冷却记录
+  // KV 与内存缓存统一用 cd- 前缀，便于辨认与回收冷却记录
   const cooldownKey = `cd-${key}`;
   const mem = getMemoryCache(cooldownKey);
   if (mem && now - mem < cooldownMs) return false;
@@ -242,23 +160,6 @@ export async function sendCooldownPlainText(chatId, key, text, cooldownMs) {
   return sendPlainText(chatId, text);
 }
 
-// 客人备注标签
-export async function getGuestTag(chatId) {
-  const key = `guest-tag-${chatId}`;
-  return cachedKvGetJson(key, 300000, '');
-}
-
-export async function setGuestTag(chatId, tag) {
-  const key = `guest-tag-${chatId}`;
-  if (!tag) {
-    invalidateMemoryCache(key);
-    await kvDelete(key);
-    return '';
-  }
-  await cachedKvPutJson(key, tag, 300000);
-  return tag;
-}
-
 // 论坛话题映射（正反双向 key）
 export async function getGuestTopicId(chatId) {
   const key = `guest-topic-${chatId}`;
@@ -278,126 +179,6 @@ export async function setGuestTopicId(chatId, topicId) {
 export async function getGuestIdByTopic(topicId) {
   const reverseKey = `topic-guest-${topicId}`;
   return cachedKvGetJson(reverseKey, 300000, null);
-}
-
-// 客人画像建档（profileFlushAt 为落盘节流状态，见 trackGuestProfile）
-const profileFlushAt = new Map();
-const PROFILE_FLUSH_INTERVAL_MS = 5 * 60 * 1000;
-
-export async function trackGuestProfile(message, identityKey = null, extraProfile = {}) {
-  const chatId = identityKey || String(message.chat.id);
-  const key = `profile-${chatId}`;
-  const now = Date.now();
-  // 优先读内存缓存：两次落盘之间的累计都在这里，KV 里的值要到落盘那一刻才是新的
-  const existing = getMemoryCache(key) ?? await kvGetJson(key, null);
-  const current = existing || {
-    firstSeen: now,
-    messageCount: 0,
-  };
-
-  const fromUser = message.from || {};
-  const nickname = [fromUser.first_name, fromUser.last_name].filter(Boolean).join(' ').trim();
-
-  const updated = {
-    chatId,
-    userId: String(fromUser.id || message.chat.id),
-    firstSeen: current.firstSeen || now,
-    lastSeen: now,
-    messageCount: Number(current.messageCount || 0) + 1,
-    name: nickname || current.name || '',
-    username: fromUser.username ? `@${fromUser.username}` : (current.username || ''),
-    bio: extraProfile?.bio !== undefined ? extraProfile.bio : (current.bio || ''),
-    languageCode: fromUser.language_code || current.languageCode || '',
-    chatType: message.chat?.type || current.chatType || '',
-    chatTitle: message.chat?.title || current.chatTitle || '',
-  };
-
-  setMemoryCache(key, updated, 300000);
-  // 每条留言都落盘会很快耗尽 KV 写入配额，改为建档首条 + 每 10 条 + 距上次落盘 ≥5 分钟才写
-  const lastFlushAt = profileFlushAt.get(key) || 0;
-  if (!existing || updated.messageCount % 10 === 0 || now - lastFlushAt >= PROFILE_FLUSH_INTERVAL_MS) {
-    if (profileFlushAt.size >= 1000) profileFlushAt.clear();
-    profileFlushAt.set(key, now);
-    await kvPutJson(key, updated, { expirationTtl: 180 * 24 * 3600 });
-  }
-  return updated;
-}
-
-export async function getGuestProfile(chatId) {
-  const key = `profile-${chatId}`;
-  return cachedKvGetJson(key, 300000, null);
-}
-
-// 快捷短语
-export async function listQuickReplies() {
-  return cachedKvGetJson('quick-replies-list', 120000, []);
-}
-
-export async function getQuickReply(tag) {
-  const key = `quick-reply-${tag.toLowerCase()}`;
-  return cachedKvGetJson(key, 300000, null);
-}
-
-export async function setQuickReply(tag, content) {
-  const cleanTag = tag.toLowerCase().trim();
-  const key = `quick-reply-${cleanTag}`;
-  await cachedKvPutJson(key, content, 300000);
-
-  const list = asArray(await listQuickReplies());
-  if (!list.includes(cleanTag)) {
-    await cachedKvPutJson('quick-replies-list', [...list, cleanTag], 120000);
-  }
-}
-
-export async function deleteQuickReply(tag) {
-  const cleanTag = tag.toLowerCase().trim();
-  const key = `quick-reply-${cleanTag}`;
-  invalidateMemoryCache(key);
-  await kvDelete(key);
-
-  const list = asArray(await listQuickReplies());
-  await cachedKvPutJson('quick-replies-list', list.filter((t) => t !== cleanTag), 120000);
-}
-
-async function fetchRemoteDb(url, ttl = REMOTE_DB_CACHE_TTL) {
-  // 未配置远程源时安静降级：返回空列表，不发起请求也不报错
-  if (!url) return [];
-  const cacheKey = `remote-${url}`;
-  const cached = getMemoryCache(cacheKey);
-  if (cached) return cached;
-
-  const kvBackupKey = `backup-${url}`;
-  try {
-    const text = await fetch(url).then((r) => r.text());
-    const lines = text.split(/\r?\n/).map((v) => v.trim()).filter(Boolean);
-    setMemoryCache(cacheKey, lines, ttl);
-    // 顺手写入 KV 备份，远端失效时兜底
-    await kvPutJson(kvBackupKey, lines, { expirationTtl: 7 * 24 * 3600 });
-    return lines;
-  } catch (e) {
-    console.error(JSON.stringify({ error: 'fetch-remote-db-failed', url, message: e.message }));
-    // 远端拉取失败时回退 KV 备份
-    const backup = await kvGetJson(kvBackupKey, null);
-    if (Array.isArray(backup) && backup.length > 0) {
-      setMemoryCache(cacheKey, backup, ttl);
-      return backup;
-    }
-    return [];
-  }
-}
-
-export async function fetchKeywordDb() {
-  return fetchRemoteDb(getKeywordDbUrl());
-}
-
-export async function syncRemoteKeywordRules() {
-  const remote = await fetchKeywordDb();
-  if (!remote || !remote.length) return null;
-  const current = asArray(await cachedKvGetJson('keyword-rules', 120000, []));
-  const merged = Array.from(new Set([...current, ...remote]));
-  await cachedKvPutJson('keyword-rules', merged, 3600000);
-  invalidateMemoryCache('merged-keyword-rules');
-  return merged.length;
 }
 
 export async function getBotUsername() {

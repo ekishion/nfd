@@ -20,9 +20,6 @@ jobs:
       ENV_ALERT_THREAD_ID: ${{ secrets.ENV_ALERT_THREAD_ID || vars.ENV_ALERT_THREAD_ID }}
       ENV_ENABLE_FORUM_TOPICS: ${{ secrets.ENV_ENABLE_FORUM_TOPICS || vars.ENV_ENABLE_FORUM_TOPICS }}
       ENV_LISTEN_CHAT_IDS: ${{ secrets.ENV_LISTEN_CHAT_IDS || vars.ENV_LISTEN_CHAT_IDS }}
-      ENV_BOT_COMMANDS: ${{ secrets.ENV_BOT_COMMANDS || vars.ENV_BOT_COMMANDS }}
-      ENV_KEYWORD_DB_URL: ${{ vars.ENV_KEYWORD_DB_URL }}
-      ENV_START_MESSAGE_URL: ${{ vars.ENV_START_MESSAGE_URL }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4

@@ -38,7 +38,6 @@
 | `ENV_ALERT_THREAD_ID` | `9` |
 | `ENV_ENABLE_FORUM_TOPICS` | `true` |
 | `ENV_LISTEN_CHAT_IDS` | `-1001111111111,-1002222222222` |
-| `ENV_BOT_COMMANDS` | `panel:控制面板,stats:统计数据` |
 
 > 全部变量见[配置手册 · 环境变量](configuration.md#环境变量)；审查与频控调优走[面板运行时配置](configuration.md#运行时配置面板管理)，不使用环境变量。
 
@@ -85,27 +84,13 @@ npx wrangler deploy
 
 ---
 
-## 可选：定时触发器（cron）
-
-转发延迟（面板可调）依赖 `waitUntil` 内联等待，Worker 单次请求约 30 秒上限，进程被回收后遗留的延迟批次由定时触发器兜底补发。在 `wrangler.jsonc` 取消注释（或控制台添加 Cron 触发器）：
-
-```jsonc
-"triggers": {
-  "crons": ["*/1 * * * *"]
-}
-```
-
----
-
 ## 按需打包（构建裁剪）机制
 
 `node build.js` 从 `src/` 打包生成 `worker.js`。可选模块遵循「环境变量未配置就不参与打包」：构建时未命中的模块以等价 stub 替代，真实代码不进产物。
 
 | 功能 | 开关变量 | 裁剪后行为 |
 | :--- | :--- | :--- |
-| Bot 命令菜单 | `ENV_BOT_COMMANDS` | 不注册 `/` 菜单 |
 | 论坛话题 | `ENV_ENABLE_FORUM_TOPICS` | 不自动建话题，转发正常 |
-| 远程自定义文案 | `ENV_START_MESSAGE_URL` / `ENV_NOTIFICATION_URL` 任一 | 使用 `data/` 内置文案 |
 
 - 配置即打包，未配置注入 stub
 - 全量产物：`node build.js --all` 或 `BUILD_ALL=true`；`npm test` 会对裁剪与全量两种产物做语法检查与导入冒烟

@@ -24,7 +24,7 @@ async function post(methodName, body) {
 export async function requestTelegram(methodName, body = {}) {
   try {
     let data = await post(methodName, body);
-    // 批量转达容易撞到 Telegram 频控，短等待（≤5s）后重试一次，避免消息漏转
+    // 连续发送容易撞到 Telegram 频控，短等待（≤5s）后重试一次，避免消息漏转
     const retryAfter = Number(data.parameters?.retry_after || 0);
     if (!data.ok && data.error_code === 429 && retryAfter > 0 && retryAfter <= 5) {
       console.warn(JSON.stringify({ methodName, warning: 'telegram-429-retry', retryAfter }));

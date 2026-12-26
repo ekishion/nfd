@@ -18,13 +18,10 @@ import {
   isMessageNotModified,
   getMessageSearchableText,
   getMessageText,
-  formatGuestProfile,
   normalizeMessageText,
   parseKeywordRule,
   matchKeywordRules,
   MAX_KEYWORD_RULE_LENGTH,
-  getStatDateKey,
-  utcDateKey,
   isDangerousDocument,
   buildMessageInfo,
   resolveTargetGuestId,
@@ -61,7 +58,7 @@ assert.strictEqual(getCommand({ text: '/panel@otherbot' }, 'mybot'), '');
 assert.strictEqual(getCommand({ text: '@username_to_id_bot' }, 'mybot'), '');
 assert.strictEqual(getCommandArgs({ text: '/block 12345678' }), '12345678');
 assert.strictEqual(getCommandArgs({ text: '/addkeyword 换汇 代充' }), '换汇 代充');
-assert.strictEqual(getCommandArgs({ text: '/stats' }), '');
+assert.strictEqual(getCommandArgs({ text: '/panel' }), '');
 done('Command and argument parser with bot target filtering works accurately');
 
 // ------------------------------------------------------------------------------
@@ -121,20 +118,7 @@ assert.strictEqual(foundViolation.rule, '收u');
 done('Keyword matching and atomic batch moderation verified');
 
 // ------------------------------------------------------------------------------
-// 6. Date Key Formatting（时区与 UTC 分片依赖）
-// ------------------------------------------------------------------------------
-assert.strictEqual(utcDateKey(new Date('2026-11-04T00:30:00Z')), '2026-11-04');
-assert.strictEqual(utcDateKey(new Date('2026-01-05T23:59:59Z')), '2026-01-05');
-assert.match(utcDateKey(), /^\d{4}-\d{2}-\d{2}$/);
-// Timezone-aware date key: 23:30 UTC on 2026-11-13 is 07:30 on 2026-11-14 in Asia/Shanghai
-assert.strictEqual(getStatDateKey(new Date('2026-11-13T23:30:00Z'), 'Asia/Shanghai'), '2026-11-14');
-assert.strictEqual(getStatDateKey(new Date('2026-11-13T23:30:00Z'), 'UTC'), '2026-11-13');
-// Invalid timezone gracefully falls back to UTC
-assert.strictEqual(getStatDateKey(new Date('2026-11-13T23:30:00Z'), 'Invalid_TimeZone'), '2026-11-13');
-done('Date key formatting (UTC and timezone-aware) verified');
-
-// ------------------------------------------------------------------------------
-// 7. Anti-Evasion Normalization & Regex Keyword Engine
+// 6. Anti-Evasion Normalization & Regex Keyword Engine
 // ------------------------------------------------------------------------------
 // 7.1 Zero-width evasion bypass
 const hiddenText = '请问\u200B换\u200C汇\u200D吗';
@@ -204,20 +188,14 @@ assert.strictEqual(isDangerousDocument({}), false);
 done('Dangerous document executable filter verified');
 
 // ------------------------------------------------------------------------------
-// 10. Guest Tag & Profile Builder
+// 10. Guest Message Info Formatting
 // ------------------------------------------------------------------------------
-const taggedInfo = buildMessageInfo({ from: { id: 12345, first_name: '张三' } }, 1, 'VIP买家');
-// buildMessageInfo 走 mdLine 输出，方括号会被 MarkdownV2 转义
-assert.ok(taggedInfo.includes('张三 \\[VIP买家\\]'));
-assert.ok(taggedInfo.includes('备注'));
-
-const plainInfo = buildMessageInfo({ from: { id: 67890, first_name: '李四' } }, 1, '');
-assert.ok(plainInfo.includes('李四 \\(67890\\)'));
-assert.ok(!plainInfo.includes('备注'));
-
-const multiInfo = buildMessageInfo({ from: { id: 1, first_name: '王五' } }, 3, '');
-assert.ok(multiInfo.includes('连续留言'));
-done('Customer tagging format in guest info verified');
+const info = buildMessageInfo({ from: { id: 12345, first_name: '张三' } });
+assert.ok(info.includes('*人偶收到新留言*'));
+assert.ok(info.includes('张三 \\(12345\\)'));
+const infoWithUsername = buildMessageInfo({ from: { id: 67890, first_name: '李四', username: 'lisi' } });
+assert.ok(infoWithUsername.includes('@lisi'));
+done('Guest message info formatting verified');
 
 // ------------------------------------------------------------------------------
 // 11. Non-NFD Bot Command Filtering in Group Chats
@@ -271,21 +249,16 @@ const kbWithGuest = adminMessageKeyboard('5544332211');
 assert.strictEqual(kbWithGuest.inline_keyboard.length, 2);
 assert.deepStrictEqual(kbWithGuest.inline_keyboard[0], [
   { text: '回复', callback_data: 'reply:5544332211' },
-  { text: '资料', callback_data: 'info:5544332211' },
+  { text: '屏蔽', callback_data: 'blocktoggle:5544332211' },
 ]);
-assert.deepStrictEqual(kbWithGuest.inline_keyboard[1][0], {
-  text: '屏蔽',
-  callback_data: 'blocktoggle:5544332211',
-});
-assert.deepStrictEqual(kbWithGuest.inline_keyboard[1][1], {
-  text: '复制客人 UID',
-  copy_text: { text: '5544332211' },
-});
-assert.strictEqual(adminMessageKeyboard('5544332211', true).inline_keyboard[1][0].text, '解除屏蔽');
+assert.deepStrictEqual(kbWithGuest.inline_keyboard[1], [
+  { text: '复制客人 UID', copy_text: { text: '5544332211' } },
+]);
+assert.strictEqual(adminMessageKeyboard('5544332211', true).inline_keyboard[0][1].text, '解除屏蔽');
 
 const kbWithoutGuest = adminMessageKeyboard('');
-assert.strictEqual(kbWithoutGuest.inline_keyboard.length, 2);
-assert.strictEqual(kbWithoutGuest.inline_keyboard[1].length, 1);
+assert.strictEqual(kbWithoutGuest.inline_keyboard.length, 1);
+assert.strictEqual(kbWithoutGuest.inline_keyboard[0].length, 2);
 assert.deepStrictEqual(copyTextButton('x', 123), { text: 'x', copy_text: { text: '123' } });
 done('CopyTextButton markup and stateful block toggle keyboard verified');
 
@@ -328,22 +301,7 @@ assert.strictEqual(pollSearchable.includes('代充'), true);
 done('Modern message text extraction (polls & stories) verified');
 
 // ------------------------------------------------------------------------------
-// 18. Guest Profile Card Formatting
-// ------------------------------------------------------------------------------
-const card = formatGuestProfile(
-  { userId: '123456', firstSeen: 0, lastSeen: 0, messageCount: 8, name: '张三', username: 'zhangsan' },
-  'VIP买家',
-  true,
-  2,
-);
-assert.ok(card.includes('*客人画像档案*'));
-assert.ok(card.includes('123456'));
-assert.ok(card.includes('VIP买家'));
-assert.ok(card.includes('已静音'));
-done('Guest profile card formatting verified');
-
-// ------------------------------------------------------------------------------
-// 19. Memory Cache Reset & Clear
+// 18. Memory Cache Reset & Clear
 // ------------------------------------------------------------------------------
 setMemoryCache('test-clear-key', 'value123', 60000);
 assert.strictEqual(getMemoryCache('test-clear-key'), 'value123');
@@ -352,7 +310,7 @@ assert.strictEqual(getMemoryCache('test-clear-key'), undefined);
 done('Memory cache clear and invalidation verified');
 
 // ------------------------------------------------------------------------------
-// 20. Blocked Message Snapshot Formatting
+// 19. Blocked Message Snapshot Formatting
 // ------------------------------------------------------------------------------
 const snapshotText = formatBlockedSnapshot({
   rule: '换汇',

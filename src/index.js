@@ -14,7 +14,7 @@ import {
   getAlertChatId,
   getListenChatIds,
 } from './config.js';
-import { isDuplicateUpdate } from './memory-cache.js';
+import { isDuplicateUpdate, clearMemoryCache } from './memory-cache.js';
 import {
   getBotUsername,
   getKv,
@@ -24,23 +24,13 @@ import {
   kvGetJson,
   kvDelete,
   listAllKvKeys,
-  clearMemoryCache,
 } from './cache.js';
-import { fetchStartMessage } from './remote-text.js';
 import { requestTelegram, sendMarkdown, leaveChat } from './telegram.js';
 import { getCommand, formatStartMessage, isServiceMessage } from './format.js';
-import { handleGuestMessage, getMappedGuestId, flushStalePendingBatches } from './pipeline.js';
+import { handleGuestMessage, getMappedGuestId } from './pipeline.js';
 import { ADMIN_COMMANDS, handleAdminMessage, handleGuestAdminCommand, onCallbackQuery } from './admin.js';
-import { registerBotCommands } from './commands.js';
 
 let secretWarningLogged = false;
-let botCommandsSynced = false;
-
-async function ensureBotCommandsSynced() {
-  if (botCommandsSynced) return;
-  botCommandsSynced = true;
-  await registerBotCommands().catch(() => {});
-}
 
 function warnMissingSecret() {
   if (secretWarningLogged) return;
@@ -52,8 +42,19 @@ let kvVersionChecked = false;
 
 // 部署刷新（构建版本号变化时执行一次，每 isolate 至多检查一次）：
 // 1) runtime-settings 只保留当前配置项内的键——面板调优跨部署保留，废弃键清除
-// 2) 清理历史遗留的无过期 cd-/lastmsg- 键（此后新写入自带 TTL，自动回收）
-// 3) 清空内存缓存。画像、统计、映射、静音名单与在途延迟批次均不受影响
+// 2) 清理历史遗留键（旧冷启动无 TTL key 与已下线功能遗留的 KV 键）
+// 3) 清空内存缓存。消息映射、静音名单与关键词规则均不受影响
+const LEGACY_KV_PREFIXES = [
+  'cd-',
+  'lastmsg-',
+  'quick-repl',
+  'guest-tag-',
+  'profile-',
+  'pending-',
+  'stat-',
+  'backup-',
+];
+
 async function ensureKvFresh() {
   if (kvVersionChecked || !getKv()) return;
   kvVersionChecked = true;
@@ -74,7 +75,7 @@ async function ensureKvFresh() {
   }
 
   const legacyKeys = (
-    await Promise.all([listAllKvKeys('cd-', 1000), listAllKvKeys('lastmsg-', 1000)])
+    await Promise.all(LEGACY_KV_PREFIXES.map((prefix) => listAllKvKeys(prefix, 1000)))
   ).flat();
   await Promise.all(legacyKeys.map((k) => kvDelete(k)));
   await kvPutText('build-version', BUILD_VERSION);
@@ -157,7 +158,6 @@ const UPDATE_HANDLERS = [
 
 async function onUpdate(update) {
   try {
-    ensureBotCommandsSynced().catch(() => {});
     if (update.update_id && isDuplicateUpdate(update.update_id)) {
       return;
     }
@@ -268,8 +268,7 @@ async function onMessage(message) {
     if (isPrivateAdminChat || isSenderAdmin) {
       return sendMarkdown(message.chat.id, ADMIN_GREETING);
     }
-    const startMsg = await fetchStartMessage(DEFAULT_START_MESSAGE);
-    return sendMarkdown(message.chat.id, formatStartMessage(startMsg, message.from || {}));
+    return sendMarkdown(message.chat.id, formatStartMessage(DEFAULT_START_MESSAGE, message.from || {}));
   }
 
   if (isPrivateAdminChat || isSenderAdmin) {
@@ -302,9 +301,6 @@ async function registerWebhook(requestUrl) {
     drop_pending_updates: true,
   });
 
-  // 命令菜单由 ENV_BOT_COMMANDS 驱动，未配置时该功能不生效（可选模块，见 build.js FEATURE_MODULES）
-  await registerBotCommands();
-
   return new Response(r.ok ? 'Ok' : JSON.stringify(r, null, 2));
 }
 
@@ -316,18 +312,5 @@ async function unRegisterWebhook() {
 export default {
   async fetch(request, env, ctx) {
     return handleFetch(request, env, ctx);
-  },
-  // 定时兜底：补发因 Worker 生命周期中断而遗留的延迟批次（需在 wrangler 配置 triggers.crons）
-  async scheduled(event, env, ctx) {
-    if (env) Object.assign(globalThis, env);
-    await ensureKvFresh();
-    const task = flushStalePendingBatches().catch((err) => {
-      console.error(JSON.stringify({ error: 'flush-pending-batches-failed', message: err.message }));
-    });
-    if (ctx && typeof ctx.waitUntil === 'function') {
-      ctx.waitUntil(task);
-    } else {
-      await task;
-    }
   },
 };

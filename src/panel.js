@@ -5,13 +5,8 @@
 import {
   getRuntimeConfig,
   updateRuntimeConfig,
-  syncRemoteKeywordRules,
-  collectDailyStats,
-  cleanKvData,
-  formatCleanKvResult,
 } from './cache.js';
 import { invalidateMemoryCache } from './memory-cache.js';
-import { cleanKvKeyboard } from './format.js';
 import {
   sendMarkdown,
   editMessageText,
@@ -54,8 +49,6 @@ const KEY_PAGES = {
   keyword_violation_ttl_seconds: 'content',
   notice_admin: 'content',
   notice_user: 'content',
-  delay_seconds: 'forwarding',
-  enable_notify: 'forwarding',
   user_ack_cooldown_ms: 'forwarding',
   flood_protect: 'security',
   flood_limit: 'security',
@@ -63,7 +56,6 @@ const KEY_PAGES = {
   flood_mute_seconds: 'security',
   command_warning_cooldown_ms: 'security',
   block_executables: 'security',
-  away_mode: 'security',
 };
 
 // 各页面渲染定义：name 标题、back 返回目标（空为根页面）、lines/rows 为数据驱动内容
@@ -75,9 +67,8 @@ const PANEL_PAGES = {
       '请选择要配置的二级功能模块：',
       '1\\. *访客门槛设置* \\- 用户名、头像、简介必填与外链拦截',
       '2\\. *内容审查设置* \\- 敏感词库、简介审查、昵称审查与拉黑阈值',
-      '3\\. *转发通知设置* \\- 聚合延迟、交易安全提醒与通报策略',
-      '4\\. *频控安全设置* \\- 防刷频控、静音时长、危险文件与离开模式',
-      '5\\. *状态与维护工具* \\- 规则库同步、今日统计与远程 KV 清理',
+      '3\\. *转发通知设置* \\- 留言回执冷却',
+      '4\\. *频控安全设置* \\- 防刷频控、静音时长与危险文件',
     ],
     rows: () => [
       [
@@ -87,9 +78,6 @@ const PANEL_PAGES = {
       [
         { text: '3. 转发通知设置', callback_data: 'setting:page:forwarding' },
         { text: '4. 频控安全设置', callback_data: 'setting:page:security' },
-      ],
-      [
-        { text: '5. 状态与维护工具', callback_data: 'setting:page:tools' },
       ],
     ],
   },
@@ -150,28 +138,16 @@ const PANEL_PAGES = {
   forwarding: {
     name: '转发通知设置',
     back: 'main',
-    lines: (config) => {
-      const delayText = config.delay_seconds > 0 ? `${config.delay_seconds} 秒` : '即时转发 \\[OFF\\]';
-      return [
-        `• *转发聚合延迟:* \`${delayText}\``,
-        `• *定期交易安全提醒:* ${onOffMd(config.enable_notify)}`,
-        `• *留言回执冷却:* \`${config.user_ack_cooldown_ms / 1000} 秒\``,
-        '',
-        '_点击下方按钮可调节延迟或切换通知开关：_',
-      ];
-    },
-    rows: (config) => {
-      const delayLabel = config.delay_seconds > 0 ? `${config.delay_seconds}s` : '即时';
-      return [
-        [
-          { text: `转发延迟: ${delayLabel}`, callback_data: 'setting:cycle:delay_seconds' },
-          { text: btnLabel('交易提醒', config.enable_notify), callback_data: 'setting:toggle:enable_notify' },
-        ],
-        [
-          { text: `回执冷却: ${config.user_ack_cooldown_ms / 1000}s`, callback_data: 'setting:cycle:user_ack_cooldown_ms' },
-        ],
-      ];
-    },
+    lines: (config) => [
+      `• *留言回执冷却:* \`${config.user_ack_cooldown_ms / 1000} 秒\``,
+      '',
+      '_点击下方按钮可调节回执冷却：_',
+    ],
+    rows: (config) => [
+      [
+        { text: `回执冷却: ${config.user_ack_cooldown_ms / 1000}s`, callback_data: 'setting:cycle:user_ack_cooldown_ms' },
+      ],
+    ],
   },
   security: {
     name: '频控安全设置',
@@ -182,8 +158,6 @@ const PANEL_PAGES = {
       `• *频控静音时长:* \`${config.flood_mute_seconds} 秒\``,
       `• *拦截提示冷却:* \`${config.command_warning_cooldown_ms / 1000} 秒\``,
       `• *拦截危险安装包/可执行文件:* ${onOffMd(config.block_executables)}`,
-      `• *离开模式 \\(自动应答\\):* ${onOffMd(config.away_mode)}`,
-      `• *离开提示文案:* \`${(config.away_message || '外出中').replace(/[`\\]/g, '').slice(0, 25)}\``,
       '',
       '_点击下方按钮可调节频控参数或切换开关：_',
     ],
@@ -199,61 +173,6 @@ const PANEL_PAGES = {
       [
         { text: btnLabel('危险文件', config.block_executables), callback_data: 'setting:toggle:block_executables' },
         { text: `提示冷却: ${config.command_warning_cooldown_ms / 1000}s`, callback_data: 'setting:cycle:command_warning_cooldown_ms' },
-      ],
-      [
-        { text: btnLabel('离开模式', config.away_mode), callback_data: 'setting:toggle:away_mode' },
-      ],
-    ],
-  },
-  tools: {
-    name: '状态与维护工具',
-    back: 'main',
-    lines: () => [
-      '• *规则库同步:* 支持从远程源同步最新拦截规则',
-      '• *今日运行统计:* 实时统计系统各项指标',
-      '• *KV 数据清理:* 维护与清理远程 KV 数据库记录',
-      '',
-      '_点击下方按钮可同步规则库、查看统计或清理数据：_',
-    ],
-    rows: () => [
-      [
-        { text: '同步规则库', callback_data: 'setting:action:sync_keywords' },
-        { text: '今日运行统计', callback_data: 'setting:action:stats' },
-      ],
-      [
-        { text: '清理远程 KV 数据', callback_data: 'setting:page:cleankv' },
-      ],
-    ],
-  },
-  cleankv: {
-    name: 'KV 数据清理',
-    back: 'tools',
-    lines: () => [
-      '*远程 KV 数据清理工具*',
-      '选择要清理的远程 KV 范围（操作立即生效）：',
-      '• *临时缓存:* 冷却时间、频控静音与临时防刷记录',
-      '• *运行统计:* 清理历史及今日的指标统计计数器',
-      '• *访客画像:* 清理客人建档资料与备注标签',
-      '• *消息映射:* 清理回复路由与会话映射历史',
-      '• *清空全部:* 危险操作！清空远程 KV 内所有数据',
-    ],
-    rows: () => cleanKvKeyboard().inline_keyboard,
-  },
-  cleankv_confirm: {
-    name: '确认清空全部 KV',
-    back: 'tools',
-    lines: () => [
-      '*确认清空全部远程 KV 数据？*',
-      '',
-      '此操作将清空远程 KV 中的所有条目（包括配置、统计、客人画像与规则）！',
-      '此操作不可逆，请谨慎确认。',
-    ],
-    rows: () => [
-      [
-        { text: '确认清空全部 KV (不可逆)', callback_data: 'setting:clean:all_execute' },
-      ],
-      [
-        { text: '取消返回', callback_data: 'setting:page:cleankv' },
       ],
     ],
   },
@@ -275,10 +194,7 @@ function buildSettingPanel(config, rawPage = 'main') {
 
   const footerRow = pageDef.back
     ? [
-        {
-          text: pageDef.back === 'main' ? '< 返回主菜单' : '< 返回维护工具',
-          callback_data: `setting:page:${pageDef.back}`,
-        },
+        { text: '< 返回主菜单', callback_data: `setting:page:${pageDef.back}` },
         { text: '刷新', callback_data: `setting:refresh:${page}` },
         { text: '关闭', callback_data: 'setting:close' },
       ]
@@ -307,11 +223,6 @@ const CYCLE_SPECS = {
     values: [1, 2, 3, 5],
     fallback: 3,
     toast: (v) => `拉黑阈值调整为: ${v} 次`,
-  },
-  delay_seconds: {
-    values: [0, 3, 5, 10, 15],
-    fallback: 0,
-    toast: (v) => (v > 0 ? `转发延迟调整为: ${v} 秒` : '转发延迟已关闭 (即时转发)'),
   },
   flood_limit: {
     values: [3, 5, 8, 10],
@@ -345,19 +256,6 @@ const CYCLE_SPECS = {
   },
 };
 
-const TOOL_ACTIONS = {
-  sync_keywords: async () => {
-    const count = await syncRemoteKeywordRules();
-    return count !== null
-      ? `已完成规则库同步，当前共有 ${count} 条拦截规则生效！`
-      : '未能从远程数据库获取到关键词规则。';
-  },
-  stats: async () => {
-    const stats = await collectDailyStats();
-    return `[今日运行统计 (${stats.dateKey})]\n- 收到留言: ${stats['guest-message']} 条\n- 已回信: ${stats['admin-replied']} 条\n- 敏感词拦截: ${stats['keyword-blocked']} 次\n- 自动拉黑: ${stats['keyword-auto-blocked']} 人\n- 静音名单拦截: ${stats['blocked-user-message']} 次`;
-  },
-};
-
 // 面板回调动作查表：返回 null 表示已自行应答，否则返回 { page, toast, alert } 继续渲染面板
 const SETTING_ACTIONS = {
   close: async ({ callbackQuery, chatId, messageId }) => {
@@ -366,20 +264,6 @@ const SETTING_ACTIONS = {
     }
     await toast(callbackQuery, '已关闭控制面板');
     return null;
-  },
-  action: async ({ callbackQuery, key }) => {
-    const run = TOOL_ACTIONS[key];
-    if (!run) return { page: 'main', toast: '已更新设置' };
-    await toast(callbackQuery, await run(), true);
-    return null;
-  },
-  clean: async ({ key }) => {
-    if (key === 'all_confirm') {
-      return { page: 'cleankv_confirm', toast: '', alert: false };
-    }
-    const cleanType = key === 'all_execute' ? 'all' : key;
-    const result = await cleanKvData(cleanType);
-    return { page: 'cleankv', toast: formatCleanKvResult(cleanType, result), alert: true };
   },
   page: ({ key }) => {
     const page = resolvePage(key);

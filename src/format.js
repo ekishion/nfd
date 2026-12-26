@@ -6,20 +6,6 @@
 // 关键词规则长度上限，防超长/回溯失控的正则拖垮 CPU
 export const MAX_KEYWORD_RULE_LENGTH = 200;
 
-// 统计按日分片共用的日期 key（支持按指定时区生成，默认 Asia/Shanghai，时区异常回退为 UTC）
-export function getStatDateKey(now = new Date(), timeZone = 'Asia/Shanghai') {
-  try {
-    return new Intl.DateTimeFormat('en-CA', { timeZone }).format(now);
-  } catch {
-    return utcDateKey(now);
-  }
-}
-
-// 统计按日分片共用的 UTC 日期 key（如 2026-11-04）
-export function utcDateKey(now = new Date()) {
-  return now.toISOString().slice(0, 10);
-}
-
 export function escapeMarkdown(value = '') {
   return String(value).replace(/[_*[\]()~`>#+\-=|{}.!\\]/g, '\\$&');
 }
@@ -151,11 +137,11 @@ export function formatStartMessage(template, user) {
     .replaceAll('{用户名}', username);
 }
 
-export function buildMessageInfo(message, count = 1, tag = '') {
+export function buildMessageInfo(message) {
   const user = message.from || {};
   // 频道帖等无发送者信息的场景回退到会话标题
   const senderName = buildUserName(user) || message.chat?.title || '匿名来源';
-  const guestLabel = tag ? `${senderName} [${tag}]` : `${senderName} (${user.id || message.chat.id})`;
+  const guestLabel = `${senderName} (${user.id || message.chat.id})`;
   const lines = [
     '*人偶收到新留言*',
     mdLine('客人', guestLabel),
@@ -163,36 +149,10 @@ export function buildMessageInfo(message, count = 1, tag = '') {
   if (user.username) {
     lines.push(mdLine('用户名', `@${user.username}`));
   }
-  if (tag) {
-    lines.push(mdLine('备注', tag));
-  }
   if (message.chat?.type && message.chat.type !== 'private') {
     lines.push(mdLine('来源会话', `${message.chat.title || message.chat.id} / ${message.chat.type}`));
   }
-  if (count > 1) {
-    lines.push(mdLine('连续留言', `${count} 条`));
-  }
   return lines.join('\n');
-}
-
-export function formatGuestProfile(profile = {}, tag = '', blocked = false, violationCount = 0, timeZone = 'Asia/Shanghai') {
-  const formatTime = (ts) => (ts ? new Date(ts).toLocaleString('zh-CN', { timeZone }) : '-');
-  const firstSeenStr = formatTime(profile?.firstSeen);
-  const lastSeenStr = formatTime(profile?.lastSeen);
-
-  return [
-    '*客人画像档案*',
-    mdLine('用户ID', profile?.userId || profile?.chatId || '-'),
-    mdLine('备注标签', tag || '无'),
-    mdLine('昵称', profile?.name || profile?.firstName || '-'),
-    mdLine('用户名', profile?.username ? `@${profile.username.replace(/^@/, '')}` : '-'),
-    mdLine('个人简介', profile?.bio || '（无简介）'),
-    mdLine('黑名单状态', blocked ? '已静音' : '正常'),
-    mdLine('累计留言数', String(profile?.messageCount || 0)),
-    mdLine('敏感词违规', String(violationCount || 0)),
-    mdLine('首次留言', firstSeenStr),
-    mdLine('最后活跃', lastSeenStr),
-  ].join('\n');
 }
 
 const BLOCKED_KIND_LABELS = {
@@ -244,36 +204,14 @@ export function formatBlockedSnapshot(snapshot = {}, timeZone = 'Asia/Shanghai')
 // 撤回复走每条回信确认消息自带的「撤回这条回复」按钮，此处不再提供
 export function adminMessageKeyboard(guestChatId = '', blocked = false) {
   const suffix = guestChatId ? `:${guestChatId}` : '';
-  const actionRow = [{ text: blocked ? '解除屏蔽' : '屏蔽', callback_data: `blocktoggle${suffix}` }];
+  const rows = [[
+    { text: '回复', callback_data: `reply${suffix}` },
+    { text: blocked ? '解除屏蔽' : '屏蔽', callback_data: `blocktoggle${suffix}` },
+  ]];
   if (guestChatId) {
-    actionRow.push(copyTextButton('复制客人 UID', guestChatId));
+    rows.push([copyTextButton('复制客人 UID', guestChatId)]);
   }
-  return {
-    inline_keyboard: [
-      [
-        { text: '回复', callback_data: `reply${suffix}` },
-        { text: '资料', callback_data: `info${suffix}` },
-      ],
-      actionRow,
-    ],
-  };
-}
-
-// 画像卡片键盘：与转达键盘同款状态化屏蔽切换
-export function guestProfileKeyboard(guestChatId = '', blocked = false) {
-  if (!guestChatId) return null;
-  const suffix = `:${guestChatId}`;
-  return {
-    inline_keyboard: [
-      [
-        { text: '回复', callback_data: `reply${suffix}` },
-        { text: blocked ? '解除屏蔽' : '屏蔽', callback_data: `cardtoggle${suffix}` },
-      ],
-      [
-        copyTextButton('复制客人 UID', guestChatId),
-      ],
-    ],
-  };
+  return { inline_keyboard: rows };
 }
 
 export function revokeReplyKeyboard(guestChatId, messageId) {
@@ -281,25 +219,6 @@ export function revokeReplyKeyboard(guestChatId, messageId) {
     inline_keyboard: [[
       { text: '撤回这条回复', callback_data: `revoke:${guestChatId}:${messageId}` },
     ]],
-  };
-}
-
-// /clearkv 帮助面板与控制面板 KV 清理页共用的清理按钮
-export function cleanKvKeyboard() {
-  return {
-    inline_keyboard: [
-      [
-        { text: '清理临时缓存', callback_data: 'setting:clean:cache' },
-        { text: '清理运行统计', callback_data: 'setting:clean:stats' },
-      ],
-      [
-        { text: '清理访客画像', callback_data: 'setting:clean:profiles' },
-        { text: '清理消息映射', callback_data: 'setting:clean:maps' },
-      ],
-      [
-        { text: '清空全部 KV 数据', callback_data: 'setting:clean:all_confirm' },
-      ],
-    ],
   };
 }
 
