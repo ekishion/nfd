@@ -367,15 +367,52 @@ async function processGuestBatch(messages, config) {
   }
 
   let targetThreadId = config.forward_thread_id || null;
+  let fromForumTopic = false;
 
   // Auto-create Forum Topic if enabled for supergroup（可选功能模块，见 src/forum.js）
   const forumThreadId = await resolveForumTopicThreadId(config, firstMessage, senderKey, forwardChatId);
   if (forumThreadId) {
     targetThreadId = forumThreadId;
+    fromForumTopic = true;
   }
 
+  let result = await sendBatchToThread(messages, senderKey, forwardChatId, firstMessage, targetThreadId);
+  if (result.threadNotFound) {
+    const resetTopic = fromForumTopic ? targetThreadId : null;
+    const newTopicId = fromForumTopic
+      ? await resolveForumTopicThreadId(config, firstMessage, senderKey, forwardChatId, { resetTopicId: targetThreadId })
+      : null;
+    const fallbackThreadId = config.forward_thread_id && config.forward_thread_id !== targetThreadId
+      ? config.forward_thread_id
+      : null;
+    const nextThreadId = newTopicId || fallbackThreadId;
+    if (nextThreadId !== targetThreadId) {
+      console.warn(JSON.stringify({
+        event: 'retry-with-thread',
+        senderKey,
+        oldThreadId: targetThreadId,
+        newThreadId: nextThreadId,
+        resetTopic,
+      }));
+      result = await sendBatchToThread(messages, senderKey, forwardChatId, firstMessage, nextThreadId);
+    }
+  }
+
+  if (result.deliveredAny) {
+    await handleGuestDelivered(firstMessage, config);
+  }
+}
+
+function isThreadNotFound(res) {
+  return !res?.ok && /message thread not found|topic_deleted|topic deleted/i.test(String(res?.description || ''));
+}
+
+async function sendBatchToThread(messages, senderKey, forwardChatId, firstMessage, targetThreadId) {
   const threadParam = targetThreadId ? { message_thread_id: targetThreadId } : {};
   const infoReq = await sendMarkdown(forwardChatId, buildMessageInfo(firstMessage, messages.length), threadParam);
+  if (!infoReq.ok && isThreadNotFound(infoReq)) {
+    return { deliveredAny: false, threadNotFound: true };
+  }
   if (infoReq.ok) {
     await rememberMessageMap(infoReq.result.message_id, senderKey);
   }
@@ -397,6 +434,9 @@ async function processGuestBatch(messages, config) {
       await recordDelivery(copyReq.result?.message_id, senderKey, isLast, forwardChatId);
       continue;
     }
+    if (isThreadNotFound(copyReq)) {
+      return { deliveredAny, threadNotFound: true };
+    }
 
     const forwardReq = await forwardMessage({
       chat_id: forwardChatId,
@@ -410,6 +450,9 @@ async function processGuestBatch(messages, config) {
       await recordDelivery(forwardReq.result?.message_id, senderKey, isLast, forwardChatId);
       continue;
     }
+    if (isThreadNotFound(forwardReq)) {
+      return { deliveredAny, threadNotFound: true };
+    }
 
     await sendMarkdown(
       forwardChatId,
@@ -422,9 +465,7 @@ async function processGuestBatch(messages, config) {
     );
   }
 
-  if (deliveredAny) {
-    await handleGuestDelivered(firstMessage, config);
-  }
+  return { deliveredAny, threadNotFound: false };
 }
 
 async function handleGuestDelivered(message, config) {

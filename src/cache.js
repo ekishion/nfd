@@ -228,6 +228,14 @@ export async function setGuestTopicId(chatId, topicId) {
   return topicId;
 }
 
+export async function clearGuestTopicMapping(chatId, topicId) {
+  const key = `guest-topic-${chatId}`;
+  const reverseKey = `topic-guest-${topicId}`;
+  invalidateMemoryCache(key);
+  invalidateMemoryCache(reverseKey);
+  await Promise.all([kvDelete(key), kvDelete(reverseKey)]);
+}
+
 export async function getGuestIdByTopic(topicId) {
   const reverseKey = `topic-guest-${topicId}`;
   return cachedKvGetJson(reverseKey, 300000, null);
