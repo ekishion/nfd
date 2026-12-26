@@ -39,21 +39,40 @@ export function getMessageText(message) {
   return message?.text || message?.caption || message?.poll?.question || message?.story?.caption || '';
 }
 
-// 建题/置顶/进退群等服务消息没有可转达的内容，copyMessage 也会被 Telegram 拒绝
+// 建题/置顶/进退群等服务消息字段：没有可转达的内容，copyMessage 也会被 Telegram 拒绝
 // （建题服务消息带新话题的 message_thread_id，会被话题反查命中而误触发回传复制）
+const SERVICE_MESSAGE_FIELDS = [
+  'forum_topic_created',
+  'forum_topic_edited',
+  'forum_topic_closed',
+  'forum_topic_reopened',
+  'general_forum_topic_hidden',
+  'general_forum_topic_unhidden',
+  'pinned_message',
+  'new_chat_members',
+  'left_chat_member',
+  'group_chat_created',
+  'supergroup_chat_created',
+  'channel_chat_created',
+  'migrate_to_chat_id',
+  'migrate_from_chat_id',
+  'new_chat_title',
+  'new_chat_photo',
+  'delete_chat_photo',
+  'video_chat_scheduled',
+  'video_chat_started',
+  'video_chat_ended',
+  'video_chat_participants',
+  'user_shared',
+  'chat_shared',
+  'giveaway_created',
+  'giveaway_winners',
+  'giveaway_completed',
+];
+
 export function isServiceMessage(message) {
   if (!message) return false;
-  return Boolean(
-    message.forum_topic_created || message.forum_topic_edited || message.forum_topic_closed ||
-    message.forum_topic_reopened || message.general_forum_topic_hidden || message.general_forum_topic_unhidden ||
-    message.pinned_message || message.new_chat_members || message.left_chat_member ||
-    message.group_chat_created || message.supergroup_chat_created || message.channel_chat_created ||
-    message.migrate_to_chat_id || message.migrate_from_chat_id ||
-    message.new_chat_title || message.new_chat_photo || message.delete_chat_photo ||
-    message.video_chat_scheduled || message.video_chat_started || message.video_chat_ended ||
-    message.video_chat_participants || message.user_shared || message.chat_shared ||
-    message.giveaway_created || message.giveaway_winners || message.giveaway_completed,
-  );
+  return SERVICE_MESSAGE_FIELDS.some((field) => Boolean(message[field]));
 }
 
 export function getMessageSearchableText(message) {
@@ -156,9 +175,10 @@ export function buildMessageInfo(message, count = 1, tag = '') {
   return lines.join('\n');
 }
 
-export function formatGuestProfile(profile = {}, tag = '', blocked = false, violationCount = 0) {
-  const firstSeenStr = profile?.firstSeen ? new Date(profile.firstSeen).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) : '-';
-  const lastSeenStr = profile?.lastSeen ? new Date(profile.lastSeen).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) : '-';
+export function formatGuestProfile(profile = {}, tag = '', blocked = false, violationCount = 0, timeZone = 'Asia/Shanghai') {
+  const formatTime = (ts) => (ts ? new Date(ts).toLocaleString('zh-CN', { timeZone }) : '-');
+  const firstSeenStr = formatTime(profile?.firstSeen);
+  const lastSeenStr = formatTime(profile?.lastSeen);
 
   return [
     '*客人画像档案*',
@@ -375,10 +395,11 @@ export function hasBioLinks(bio = '') {
   return /https?:\/\/|t\.me\/|telegram\.me\/|@([a-zA-Z0-9_]{4,})/i.test(bio);
 }
 
+const DANGEROUS_DOCUMENT_EXTS = ['.exe', '.bat', '.apk', '.cmd', '.vbs', '.ps1', '.scr', '.sh', '.jar', '.msi', '.dll', '.pif'];
+
 export function isDangerousDocument(message) {
   const doc = message?.document;
   if (!doc || !doc.file_name) return false;
   const fileName = doc.file_name.toLowerCase();
-  const dangerousExts = ['.exe', '.bat', '.apk', '.cmd', '.vbs', '.ps1', '.scr', '.sh', '.jar', '.msi', '.dll', '.pif'];
-  return dangerousExts.some((ext) => fileName.endsWith(ext));
+  return DANGEROUS_DOCUMENT_EXTS.some((ext) => fileName.endsWith(ext));
 }

@@ -55,7 +55,7 @@ import {
   isDangerousDocument,
 } from './moderation.js';
 
-export async function rememberMessageMap(adminMessageId, guestChatId) {
+async function rememberMessageMap(adminMessageId, guestChatId) {
   setMemoryCache(`msg-map-${adminMessageId}`, String(guestChatId), 3600000);
   return kvPutJson(`msg-map-${adminMessageId}`, String(guestChatId), {
     expirationTtl: MESSAGE_MAP_TTL,
@@ -63,12 +63,19 @@ export async function rememberMessageMap(adminMessageId, guestChatId) {
 }
 
 // 记录携带管理键盘的转达消息，供指令改状态后联动刷新键盘（见 admin.js refreshGuestKeyboard）
-export async function rememberKeyboardMessage(senderKey, chatId, messageId) {
+async function rememberKeyboardMessage(senderKey, chatId, messageId) {
   const record = { chatId: String(chatId), messageId };
   setMemoryCache(`kb-msg-${senderKey}`, record, 3600000);
   return kvPutJson(`kb-msg-${senderKey}`, record, {
     expirationTtl: MESSAGE_MAP_TTL,
   });
+}
+
+// 转达成功后的映射登记：copy/forward 与放行补发共用
+async function recordDelivery(messageId, senderKey, isLast, forwardChatId) {
+  if (!(messageId > 0)) return;
+  await rememberMessageMap(messageId, senderKey);
+  if (isLast) await rememberKeyboardMessage(senderKey, forwardChatId, messageId);
 }
 
 // 放行此前被关键词拦截的批次：把原消息补转达到转发会话并挂上管理键盘
@@ -106,10 +113,7 @@ export async function releaseBlockedMessages(snapshot, config = null) {
     });
     if (copyReq.ok) {
       delivered += 1;
-      if (copyReq.result?.message_id && copyReq.result.message_id > 0) {
-        await rememberMessageMap(copyReq.result.message_id, senderKey);
-        if (isLast) await rememberKeyboardMessage(senderKey, forwardChatId, copyReq.result.message_id);
-      }
+      await recordDelivery(copyReq.result?.message_id, senderKey, isLast, forwardChatId);
     }
   }
 
@@ -118,6 +122,18 @@ export async function releaseBlockedMessages(snapshot, config = null) {
     return { ok: false, reason: 'unavailable' };
   }
   return { ok: true, delivered };
+}
+
+const FORWARD_ORIGIN_ID_FIELDS = {
+  user: (origin) => origin.sender_user?.id,
+  chat: (origin) => origin.sender_chat?.id,
+  channel: (origin) => origin.chat?.id,
+};
+
+async function lookupMessageMap(messageId) {
+  const cached = getMemoryCache(`msg-map-${messageId}`);
+  if (cached) return cached;
+  return kvGetJson(`msg-map-${messageId}`, null);
 }
 
 export async function getMappedGuestId(adminMessage) {
@@ -131,43 +147,24 @@ export async function getMappedGuestId(adminMessage) {
   }
 
   // 2. Check reply message ID mapping (when admin replies to a forwarded message)
-  const replyMessageId = adminMessage.reply_to_message?.message_id;
-  if (replyMessageId) {
-    const cached = getMemoryCache(`msg-map-${replyMessageId}`);
-    if (cached) return cached;
-    const kvVal = await kvGetJson(`msg-map-${replyMessageId}`, null);
-    if (kvVal) return kvVal;
-  }
-
   // 3. Check current message ID mapping (when button callback is clicked on the forwarded message itself)
-  const currentMessageId = adminMessage.message_id;
-  if (currentMessageId) {
-    const cached = getMemoryCache(`msg-map-${currentMessageId}`);
-    if (cached) return cached;
-    const kvVal = await kvGetJson(`msg-map-${currentMessageId}`, null);
-    if (kvVal) return kvVal;
+  for (const messageId of [adminMessage.reply_to_message?.message_id, adminMessage.message_id]) {
+    if (!messageId) continue;
+    const mapped = await lookupMessageMap(messageId);
+    if (mapped) return mapped;
   }
 
   // 4. Check Telegram Bot API 7.0+ forward_origin structure
   const origin = adminMessage.forward_origin || adminMessage.external_reply?.origin;
-  if (origin) {
-    if (origin.type === 'user' && origin.sender_user?.id) {
-      return String(origin.sender_user.id);
-    }
-    if (origin.type === 'chat' && origin.sender_chat?.id) {
-      return String(origin.sender_chat.id);
-    }
-    if (origin.type === 'channel' && origin.chat?.id) {
-      return String(origin.chat.id);
-    }
+  const originId = origin && FORWARD_ORIGIN_ID_FIELDS[origin.type]?.(origin);
+  if (originId) {
+    return String(originId);
   }
 
   // 5. Check legacy Telegram forward origin (fallback)
-  if (adminMessage.forward_from?.id) {
-    return String(adminMessage.forward_from.id);
-  }
-  if (adminMessage.forward_from_chat?.id) {
-    return String(adminMessage.forward_from_chat.id);
+  const legacyId = adminMessage.forward_from?.id || adminMessage.forward_from_chat?.id;
+  if (legacyId) {
+    return String(legacyId);
   }
 
   return null;
@@ -180,6 +177,11 @@ export async function handleGuestMessage(message) {
   const config = await getRuntimeConfig();
   const warningCooldown = config.command_warning_cooldown_ms;
 
+  const reject = async (key, text, stat = null) => {
+    if (stat) await incrementStat(stat);
+    return sendCooldownPlainText(sourceChatId, `${key}-${senderKey}`, text, warningCooldown);
+  };
+
   // 建档、统计与用户检查互不依赖，并行执行
   const needsBio = Boolean(config.screen_bio !== false || config.req_bio || config.block_bio_links);
   const [isBlocked, userBio] = await Promise.all([
@@ -190,73 +192,37 @@ export async function handleGuestMessage(message) {
   trackGuestProfile(message, senderKey, { bio: userBio });
 
   if (isBlocked) {
-    await incrementStat('blocked-user-message');
-    return sendCooldownPlainText(sourceChatId, `blocked-notice-${senderKey}`, '这里暂时不能继续留言了喵。', warningCooldown);
+    return reject('blocked-notice', '这里暂时不能继续留言了喵。', 'blocked-user-message');
   }
 
   // 防刷屏频控
   const floodCheck = await checkFloodLimit(senderKey, config);
   if (floodCheck.blocked) {
-    return sendCooldownPlainText(
-      sourceChatId,
-      `flood-notice-${senderKey}`,
-      `发送消息太频繁啦，请休息 ${floodCheck.remainingSeconds || 60} 秒后再试喵。`,
-      warningCooldown,
-    );
+    return reject('flood-notice', `发送消息太频繁啦，请休息 ${floodCheck.remainingSeconds || 60} 秒后再试喵。`);
   }
 
   // 危险文件拦截
   if (config.block_executables && isDangerousDocument(message)) {
-    await incrementStat('executable-blocked');
-    return sendCooldownPlainText(
-      sourceChatId,
-      `exec-block-${senderKey}`,
-      '抱歉，为了系统安全，不能转达可执行程序或安装包文件喵。',
-      warningCooldown,
-    );
+    return reject('exec-block', '抱歉，为了系统安全，不能转达可执行程序或安装包文件喵。', 'executable-blocked');
   }
 
   if (config.req_username && !message.from?.username) {
-    await incrementStat('no-username-blocked');
-    return sendCooldownPlainText(
-      sourceChatId,
-      `no-username-${senderKey}`,
-      '请先在 Telegram 设置用户名（Username / @xxx）后再留言喵。',
-      warningCooldown,
-    );
+    return reject('no-username', '请先在 Telegram 设置用户名（Username / @xxx）后再留言喵。', 'no-username-blocked');
   }
 
   if (config.req_photo) {
     const hasPhoto = await checkUserHasPhoto(senderKey);
     if (!hasPhoto) {
-      await incrementStat('no-photo-blocked');
-      return sendCooldownPlainText(
-        sourceChatId,
-        `no-photo-${senderKey}`,
-        '请先在 Telegram 设置个人头像后再留言喵。',
-        warningCooldown,
-      );
+      return reject('no-photo', '请先在 Telegram 设置个人头像后再留言喵。', 'no-photo-blocked');
     }
   }
 
   if (config.req_bio && !userBio) {
-    await incrementStat('no-bio-blocked');
-    return sendCooldownPlainText(
-      sourceChatId,
-      `no-bio-${senderKey}`,
-      '请先在 Telegram 设置个人简介（Bio）后再留言喵。',
-      warningCooldown,
-    );
+    return reject('no-bio', '请先在 Telegram 设置个人简介（Bio）后再留言喵。', 'no-bio-blocked');
   }
 
   if (config.block_bio_links && hasBioLinks(userBio)) {
-    await incrementStat('bio-links-blocked');
-    return sendCooldownPlainText(
-      sourceChatId,
-      `bio-links-${senderKey}`,
-      '抱歉，个人简介中包含引流或外链信息，暂不能转达留言喵。',
-      warningCooldown,
-    );
+    return reject('bio-links', '抱歉，个人简介中包含引流或外链信息，暂不能转达留言喵。', 'bio-links-blocked');
   }
 
   if (config.delay_seconds > 0) {
@@ -309,7 +275,7 @@ async function flushPendingBatch(senderKey, config) {
   await Promise.all(claimedKeys.map((key) => kvDelete(key)));
 }
 
-export async function handleDelayedGuestMessage(message, config) {
+async function handleDelayedGuestMessage(message, config) {
   // 批次按发送者拆分，避免监听群里不同成员的消息混入同一批
   const senderKey = getSenderKey(message);
   const tokenKey = pendingTokenKey(senderKey);
@@ -333,7 +299,7 @@ export async function handleDelayedGuestMessage(message, config) {
   return flushPendingBatch(senderKey, config);
 }
 
-export async function processGuestMessageBatch(messages, config = null) {
+async function processGuestMessageBatch(messages, config = null) {
   if (!messages || !messages.length) return;
   if (!config) config = await getRuntimeConfig();
 
@@ -419,13 +385,7 @@ export async function processGuestMessageBatch(messages, config = null) {
 
     if (copyReq.ok) {
       deliveredAny = true;
-      if (copyReq.result?.message_id && copyReq.result.message_id > 0) {
-        await rememberMessageMap(copyReq.result.message_id, senderKey);
-        // 最后一条带管理键盘，记录位置供联动刷新
-        if (isLast) {
-          await rememberKeyboardMessage(senderKey, forwardChatId, copyReq.result.message_id);
-        }
-      }
+      await recordDelivery(copyReq.result?.message_id, senderKey, isLast, forwardChatId);
       continue;
     }
 
@@ -438,12 +398,7 @@ export async function processGuestMessageBatch(messages, config = null) {
 
     if (forwardReq.ok) {
       deliveredAny = true;
-      if (forwardReq.result?.message_id && forwardReq.result.message_id > 0) {
-        await rememberMessageMap(forwardReq.result.message_id, senderKey);
-        if (isLast) {
-          await rememberKeyboardMessage(senderKey, forwardChatId, forwardReq.result.message_id);
-        }
-      }
+      await recordDelivery(forwardReq.result?.message_id, senderKey, isLast, forwardChatId);
       continue;
     }
 
@@ -463,7 +418,7 @@ export async function processGuestMessageBatch(messages, config = null) {
   }
 }
 
-export async function handleGuestDelivered(message, config = null) {
+async function handleGuestDelivered(message, config = null) {
   if (!config) config = await getRuntimeConfig();
   const senderKey = getSenderKey(message);
   const sourceChatId = String(message.chat.id);
@@ -482,7 +437,7 @@ export async function handleGuestDelivered(message, config = null) {
   await handleNotify(message, config);
 }
 
-export async function handleNotify(message, config = null) {
+async function handleNotify(message, config = null) {
   if (!config) config = await getRuntimeConfig();
   const senderKey = getSenderKey(message);
   const alertChatId = config.alert_chat_id || getAdminUid();

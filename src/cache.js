@@ -22,70 +22,50 @@ export function getKv() {
   return typeof nfd !== 'undefined' ? nfd : null;
 }
 
-export async function kvGetText(key, fallback = '') {
+// 统一 KV 访问容错：无绑定时返回 fallback，异常只记日志不抛出
+async function withKv(action, fallback, errorEvent, meta = {}) {
   const kv = getKv();
   if (!kv) return fallback;
   try {
+    return await action(kv);
+  } catch (err) {
+    console.error(JSON.stringify({ error: errorEvent, ...meta, message: err.message }));
+    return fallback;
+  }
+}
+
+export function kvGetText(key, fallback = '') {
+  return withKv(async (kv) => {
     const val = await kv.get(key);
     return val !== null && val !== undefined ? val : fallback;
-  } catch (err) {
-    console.error(JSON.stringify({ error: 'kvGetText-failed', key, message: err.message }));
-    return fallback;
-  }
+  }, fallback, 'kvGetText-failed', { key });
 }
 
-export async function kvList(prefix, limit = 100) {
-  const kv = getKv();
-  if (!kv || typeof kv.list !== 'function') return [];
-  try {
+export function kvList(prefix, limit = 100) {
+  return withKv(async (kv) => {
+    if (typeof kv.list !== 'function') return [];
     const res = await kv.list({ prefix, limit });
     return asArray(res?.keys);
-  } catch (err) {
-    console.error(JSON.stringify({ error: 'kvList-failed', prefix, message: err.message }));
-    return [];
-  }
+  }, [], 'kvList-failed', { prefix });
 }
 
-export async function kvPutText(key, value, options = {}) {
-  const kv = getKv();
-  if (!kv) return;
-  try {
-    await kv.put(key, String(value), options);
-  } catch (err) {
-    console.error(JSON.stringify({ error: 'kvPutText-failed', key, message: err.message }));
-  }
+export function kvPutText(key, value, options = {}) {
+  return withKv((kv) => kv.put(key, String(value), options), undefined, 'kvPutText-failed', { key });
 }
 
-export async function kvDelete(key) {
-  const kv = getKv();
-  if (!kv) return;
-  try {
-    await kv.delete(key);
-  } catch (err) {
-    console.error(JSON.stringify({ error: 'kvDelete-failed', key, message: err.message }));
-  }
+export function kvDelete(key) {
+  return withKv((kv) => kv.delete(key), undefined, 'kvDelete-failed', { key });
 }
 
-export async function kvGetJson(key, fallback = null) {
-  const kv = getKv();
-  if (!kv) return fallback;
-  try {
+export function kvGetJson(key, fallback = null) {
+  return withKv(async (kv) => {
     const value = await kv.get(key, { type: 'json' });
     return value === null || value === undefined ? fallback : value;
-  } catch (err) {
-    console.error(JSON.stringify({ error: 'kvGetJson-failed', key, message: err.message }));
-    return fallback;
-  }
+  }, fallback, 'kvGetJson-failed', { key });
 }
 
-export async function kvPutJson(key, value, options = {}) {
-  const kv = getKv();
-  if (!kv) return;
-  try {
-    return await kv.put(key, JSON.stringify(value), options);
-  } catch (err) {
-    console.error(JSON.stringify({ error: 'kvPutJson-failed', key, message: err.message }));
-  }
+export function kvPutJson(key, value, options = {}) {
+  return withKv((kv) => kv.put(key, JSON.stringify(value), options), undefined, 'kvPutJson-failed', { key });
 }
 
 export async function cachedKvGetJson(key, ttlMs = 60000, fallback = null) {
@@ -145,33 +125,35 @@ export async function incrementStat(name, step = 1) {
   await kvPutText(key, String(current + step), { expirationTtl: 2 * 24 * 3600 });
 }
 
-export async function getStatCount(name, dateKey = getStatDateKey(new Date(), getTimezone())) {
+async function getStatCount(name, dateKey = getStatDateKey(new Date(), getTimezone())) {
   const count = Number(await kvGetText(`stat-${name}-${dateKey}`, '0'));
   return count || Number(await kvGetText(`stat-${name}-${utcDateKey()}`, '0'));
 }
 
+// 今日统计指标与展示名称：收集与 /stats 展示共用一份清单
+export const DAILY_STATS = [
+  ['guest-message', '收到客人留言'],
+  ['admin-replied', '管理人已回信'],
+  ['blocked-user-message', '静音名单拦截'],
+  ['keyword-blocked', '敏感词规则拦截'],
+  ['keyword-auto-blocked', '敏感词自动拉黑'],
+  ['no-username-blocked', '无用户名拦截'],
+  ['no-photo-blocked', '无头像拦截'],
+  ['no-bio-blocked', '无简介拦截'],
+  ['bio-links-blocked', '简介外链拦截'],
+  ['executable-blocked', '危险文件拦截'],
+  ['flood-blocked', '频控静音触发'],
+  ['guest-command-warning', '误触指令提醒'],
+];
+
 // 今日统计一次取全：/stats 与面板快捷统计共用同一口径
 export async function collectDailyStats() {
   const dateKey = getStatDateKey(new Date(), getTimezone());
-  const names = [
-    'guest-message',
-    'admin-replied',
-    'blocked-user-message',
-    'keyword-blocked',
-    'keyword-auto-blocked',
-    'no-username-blocked',
-    'no-photo-blocked',
-    'executable-blocked',
-    'guest-command-warning',
-    'flood-blocked',
-    'no-bio-blocked',
-    'bio-links-blocked',
-  ];
-  const counts = await Promise.all(names.map((name) => getStatCount(name, dateKey)));
-  return { dateKey, ...Object.fromEntries(names.map((name, i) => [name, counts[i]])) };
+  const counts = await Promise.all(DAILY_STATS.map(([name]) => getStatCount(name, dateKey)));
+  return { dateKey, ...Object.fromEntries(DAILY_STATS.map(([name], i) => [name, counts[i]])) };
 }
 
-export const KV_CLEAN_PREFIXES = {
+const KV_CLEAN_PREFIXES = {
   cache: ['cd-', 'lastmsg-', 'flood-mute-', 'has-photo-', 'user-bio-', 'backup-', 'keyword-violation-', 'blocked-msg-', 'pending-msgs-', 'pending-token-', 'force-reply-', 'last-reply-'],
   stats: ['stat-'],
   profiles: ['profile-', 'guest-tag-'],
@@ -180,7 +162,7 @@ export const KV_CLEAN_PREFIXES = {
   blocklist: ['isblocked-'],
 };
 
-export const KV_TYPE_NAMES = {
+const KV_TYPE_NAMES = {
   cache: '临时缓存与频控记录',
   stats: '运行统计数据',
   profiles: '访客画像与标签',
@@ -235,7 +217,7 @@ export function formatCleanKvResult(type, result) {
   return result.count > 0 ? `已成功清理 ${result.count} 条${name}喵！` : `当前没有需要清理的${name}喵。`;
 }
 
-export async function checkCooldown(key, cooldownMs) {
+async function checkCooldown(key, cooldownMs) {
   const now = Date.now();
   // KV 与内存缓存统一用 cd- 前缀，/clearkv cache 靠该前缀即可清掉全部冷却记录
   const cooldownKey = `cd-${key}`;
@@ -377,7 +359,7 @@ export async function deleteQuickReply(tag) {
   await cachedKvPutJson('quick-replies-list', list.filter((t) => t !== cleanTag), 120000);
 }
 
-export async function fetchRemoteDb(url, ttl = REMOTE_DB_CACHE_TTL) {
+async function fetchRemoteDb(url, ttl = REMOTE_DB_CACHE_TTL) {
   // 未配置远程源时安静降级：返回空列表，不发起请求也不报错
   if (!url) return [];
   const cacheKey = `remote-${url}`;

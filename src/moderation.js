@@ -158,18 +158,21 @@ export async function recordKeywordViolation(message, keyword, config = null) {
 
 const BLOCKED_SNAPSHOT_TTL_SECONDS = 7 * 24 * 3600;
 
+const BLOCKED_MEDIA_KINDS = [
+  'photo',
+  'document',
+  'sticker',
+  'voice',
+  'video',
+  'animation',
+  'audio',
+  'poll',
+  'location',
+  'contact',
+];
+
 function summarizeBlockedMessage(message) {
-  let kind = 'text';
-  if (message?.photo) kind = 'photo';
-  else if (message?.document) kind = 'document';
-  else if (message?.sticker) kind = 'sticker';
-  else if (message?.voice) kind = 'voice';
-  else if (message?.video) kind = 'video';
-  else if (message?.animation) kind = 'animation';
-  else if (message?.audio) kind = 'audio';
-  else if (message?.poll) kind = 'poll';
-  else if (message?.location) kind = 'location';
-  else if (message?.contact) kind = 'contact';
+  const kind = BLOCKED_MEDIA_KINDS.find((field) => message?.[field]) || 'text';
 
   return {
     chat_id: String(message?.chat?.id || ''),
@@ -186,8 +189,8 @@ export async function getBlockedSnapshot(snapshotId) {
 
 export async function notifyKeywordBlocked(message, matchResult, violation, config, batchMessages = null) {
   await incrementStat('keyword-blocked');
-  const ruleName = typeof matchResult === 'string' ? matchResult : matchResult.rule;
-  const snippet = typeof matchResult === 'object' && matchResult?.snippet ? matchResult.snippet : '';
+  const ruleName = matchResult.rule;
+  const snippet = matchResult.snippet || '';
   const senderName = buildUserName(message.from || {});
   const senderKey = getSenderKey(message);
 

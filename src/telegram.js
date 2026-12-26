@@ -83,6 +83,15 @@ export function answerCallbackQuery(msg = {}) {
   return requestTelegram('answerCallbackQuery', msg);
 }
 
+// 统一回调 toast 报文封装，避免各处重复拼 callback_query_id
+export function toast(callbackQuery, text = '', showAlert = false) {
+  return answerCallbackQuery({
+    callback_query_id: callbackQuery.id,
+    ...(text ? { text } : {}),
+    show_alert: showAlert,
+  });
+}
+
 export function createForumTopic(msg = {}) {
   return requestTelegram('createForumTopic', msg);
 }
