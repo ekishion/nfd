@@ -175,6 +175,51 @@ export function formatGuestProfile(profile = {}, tag = '', blocked = false, viol
   ].join('\n');
 }
 
+const BLOCKED_KIND_LABELS = {
+  photo: '图片',
+  document: '文件',
+  sticker: '贴纸',
+  voice: '语音',
+  video: '视频',
+  animation: '动图',
+  audio: '音频',
+  poll: '投票',
+  location: '位置',
+  contact: '联系人',
+};
+
+// 被拦截留言快照的纯文本展示（不用 Markdown 解析，避免任意用户内容引发转义问题）
+export function formatBlockedSnapshot(snapshot = {}, timeZone = 'Asia/Shanghai') {
+  let blockedAt = '-';
+  try {
+    blockedAt = new Date(snapshot.blockedAt).toLocaleString('zh-CN', { timeZone });
+  } catch {
+    blockedAt = String(snapshot.blockedAt || '-');
+  }
+
+  const lines = [
+    '被拦截留言原文',
+    `触发规则: ${snapshot.rule || '-'}`,
+    `客人: ${snapshot.senderName || '-'} (UID: ${snapshot.senderKey || '-'})`,
+    `拦截时间: ${blockedAt}`,
+    `违规次数: ${snapshot.violationCount || 0}`,
+  ];
+
+  const messages = Array.isArray(snapshot.messages) ? snapshot.messages : [];
+  messages.forEach((msg, index) => {
+    const kindLabel = BLOCKED_KIND_LABELS[msg.kind] || '文本';
+    const fileName = msg.file_name ? ` (${msg.file_name})` : '';
+    lines.push('', `第 ${index + 1} 条 [${kindLabel}]${fileName}:`, msg.text || '（无文本内容）');
+  });
+
+  if (snapshot.released) {
+    lines.push('', '状态: 已放行转达');
+  }
+
+  const text = lines.join('\n');
+  return text.length > 3800 ? `${text.slice(0, 3800)}\n...(内容过长已截断)` : text;
+}
+
 // 转达消息上的管理键盘：屏蔽按钮为状态化切换（展示当前状态，点击翻转并原地刷新）；
 // 撤回复走每条回信确认消息自带的「撤回这条回复」按钮，此处不再提供
 export function adminMessageKeyboard(guestChatId = '', blocked = false) {

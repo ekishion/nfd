@@ -2,7 +2,7 @@
 // src/admin.js - 管理指令、回调按钮路由与客人管理
 // ==============================================================================
 
-import { getAdminUid, asArray } from './config.js';
+import { getAdminUid, getTimezone, asArray } from './config.js';
 import { invalidateMemoryCache } from './memory-cache.js';
 import {
   kvGetJson,
@@ -45,9 +45,10 @@ import {
   resolveTargetGuestId,
   cleanKvKeyboard,
   adminMessageKeyboard,
+  formatBlockedSnapshot,
 } from './format.js';
-import { isUserBlocked, setUserBlocked, getKeywordRules } from './moderation.js';
-import { getMappedGuestId } from './pipeline.js';
+import { isUserBlocked, setUserBlocked, getKeywordRules, getBlockedSnapshot } from './moderation.js';
+import { getMappedGuestId, releaseBlockedMessages } from './pipeline.js';
 import { sendSettingPanel, handleSettingCallback } from './panel.js';
 
 export async function rememberForceReplyPrompt(promptMessageId, guestChatId) {
@@ -231,6 +232,43 @@ export async function onCallbackQuery(callbackQuery) {
 
   if (data.startsWith('setting:')) {
     return handleSettingCallback(callbackQuery);
+  }
+
+  // 关键词拦截快照：查看原文 / 放行误拦留言
+  if (data.startsWith('bview:') || data.startsWith('brelease:')) {
+    const [action, snapshotId] = data.split(':');
+    const snapshot = await getBlockedSnapshot(snapshotId);
+    if (!snapshot) {
+      return answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: '快照已过期或不存在喵。',
+        show_alert: true,
+      });
+    }
+    if (action === 'bview') {
+      await sendPlainText(chatId, formatBlockedSnapshot(snapshot, getTimezone()), extra);
+      return answerCallbackQuery({ callback_query_id: callbackQuery.id, text: '原文已发送喵。' });
+    }
+    if (snapshot.released) {
+      return answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: '这条留言已经放行过了喵。',
+        show_alert: true,
+      });
+    }
+    const config = await getRuntimeConfig();
+    const result = await releaseBlockedMessages(snapshot, config);
+    if (!result.ok) {
+      return answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: result.reason === 'no-forward-chat' ? '未配置转发会话，无法放行喵。' : '原消息已不可用，放行失败喵。',
+        show_alert: true,
+      });
+    }
+    snapshot.released = true;
+    const remaining = Math.max(60, Math.ceil(((snapshot.expiresAt || Date.now() + 7 * 24 * 3600 * 1000) - Date.now()) / 1000));
+    await kvPutJson(`blocked-msg-${snapshotId}`, snapshot, { expirationTtl: remaining });
+    return answerCallbackQuery({ callback_query_id: callbackQuery.id, text: '已放行转达给管理人喵。' });
   }
 
   if (data === 'reply' || data.startsWith('reply:')) {

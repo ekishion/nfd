@@ -156,7 +156,35 @@ export async function recordKeywordViolation(message, keyword, config = null) {
   return record;
 }
 
-export async function notifyKeywordBlocked(message, matchResult, violation, config) {
+const BLOCKED_SNAPSHOT_TTL_SECONDS = 7 * 24 * 3600;
+
+function summarizeBlockedMessage(message) {
+  let kind = 'text';
+  if (message?.photo) kind = 'photo';
+  else if (message?.document) kind = 'document';
+  else if (message?.sticker) kind = 'sticker';
+  else if (message?.voice) kind = 'voice';
+  else if (message?.video) kind = 'video';
+  else if (message?.animation) kind = 'animation';
+  else if (message?.audio) kind = 'audio';
+  else if (message?.poll) kind = 'poll';
+  else if (message?.location) kind = 'location';
+  else if (message?.contact) kind = 'contact';
+
+  return {
+    chat_id: String(message?.chat?.id || ''),
+    message_id: message?.message_id,
+    kind,
+    file_name: message?.document?.file_name || '',
+    text: String(getMessageText(message) || '').slice(0, 3000),
+  };
+}
+
+export async function getBlockedSnapshot(snapshotId) {
+  return kvGetJson(`blocked-msg-${snapshotId}`, null);
+}
+
+export async function notifyKeywordBlocked(message, matchResult, violation, config, batchMessages = null) {
   await incrementStat('keyword-blocked');
   const ruleName = typeof matchResult === 'string' ? matchResult : matchResult.rule;
   const snippet = typeof matchResult === 'object' && matchResult?.snippet ? matchResult.snippet : '';
@@ -188,6 +216,30 @@ export async function notifyKeywordBlocked(message, matchResult, violation, conf
   if (config.auto_block && violation.count >= config.violation_limit) {
     lines.push(mdLine('处理', '已自动拉入黑名单'));
   }
+
+  // 留存拦截快照供管理员查看原文/误拦放行（7 天后自动过期）
+  const snapshotId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const snapshotMessages = Array.isArray(batchMessages) && batchMessages.length ? batchMessages : [message];
+  await kvPutJson(`blocked-msg-${snapshotId}`, {
+    id: snapshotId,
+    senderKey,
+    senderName,
+    rule: ruleName,
+    snippet,
+    violationCount: violation.count,
+    blockedAt: Date.now(),
+    expiresAt: Date.now() + BLOCKED_SNAPSHOT_TTL_SECONDS * 1000,
+    messages: snapshotMessages.map(summarizeBlockedMessage),
+  }, { expirationTtl: BLOCKED_SNAPSHOT_TTL_SECONDS });
+
   const extra = config.alert_thread_id ? { message_thread_id: config.alert_thread_id } : {};
-  return sendMarkdown(alertChatId, lines.join('\n'), extra);
+  return sendMarkdown(alertChatId, lines.join('\n'), {
+    ...extra,
+    reply_markup: {
+      inline_keyboard: [[
+        { text: '查看原文', callback_data: `bview:${snapshotId}` },
+        { text: '放行转达', callback_data: `brelease:${snapshotId}` },
+      ]],
+    },
+  });
 }

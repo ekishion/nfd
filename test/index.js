@@ -28,6 +28,7 @@ import {
   isDangerousDocument,
   buildMessageInfo,
   resolveTargetGuestId,
+  formatBlockedSnapshot,
 } from '../src/format.js';
 import { memoryCache, getMemoryCache, setMemoryCache, clearMemoryCache, isDuplicateUpdate } from '../src/memory-cache.js';
 
@@ -349,5 +350,28 @@ assert.strictEqual(getMemoryCache('test-clear-key'), 'value123');
 clearMemoryCache();
 assert.strictEqual(getMemoryCache('test-clear-key'), undefined);
 done('Memory cache clear and invalidation verified');
+
+// ------------------------------------------------------------------------------
+// 20. Blocked Message Snapshot Formatting
+// ------------------------------------------------------------------------------
+const snapshotText = formatBlockedSnapshot({
+  rule: '换汇',
+  senderName: '张三',
+  senderKey: '123456',
+  violationCount: 2,
+  blockedAt: Date.parse('2026-11-28T00:30:00Z'),
+  messages: [
+    { kind: 'text', text: '你好，我想换汇' },
+    { kind: 'photo', text: '', file_name: 'pic.jpg' },
+  ],
+});
+assert.ok(snapshotText.includes('被拦截留言原文'));
+assert.ok(snapshotText.includes('换汇'));
+assert.ok(snapshotText.includes('你好，我想换汇'));
+assert.ok(snapshotText.includes('第 2 条 [图片] (pic.jpg)'));
+assert.ok(snapshotText.includes('（无文本内容）'));
+const releasedText = formatBlockedSnapshot({ rule: '收u', messages: [], released: true });
+assert.ok(releasedText.includes('已放行转达'));
+done('Blocked message snapshot formatting verified');
 
 console.log(`\nAll ${passed} test groups passed with 0 errors!\n`);

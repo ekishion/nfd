@@ -71,6 +71,55 @@ export async function rememberKeyboardMessage(senderKey, chatId, messageId) {
   });
 }
 
+// 放行此前被关键词拦截的批次：把原消息补转达到转发会话并挂上管理键盘
+export async function releaseBlockedMessages(snapshot, config = null) {
+  if (!config) config = await getRuntimeConfig();
+  const forwardChatId = config.forward_chat_id || getForwardChatId();
+  if (!forwardChatId) return { ok: false, reason: 'no-forward-chat' };
+
+  const senderKey = snapshot.senderKey;
+  const threadParam = config.forward_thread_id ? { message_thread_id: config.forward_thread_id } : {};
+  const guestTag = await getGuestTag(senderKey);
+  const guestLabel = `${snapshot.senderName || senderKey}${guestTag ? ` [${guestTag}]` : ''} (${senderKey})`;
+  await sendMarkdown(
+    forwardChatId,
+    [
+      '*放行转达（此前被关键词拦截）*',
+      mdLine('客人', guestLabel),
+      mdLine('原拦截规则', snapshot.rule || '-'),
+    ].join('\n'),
+    threadParam,
+  );
+
+  const messages = Array.isArray(snapshot.messages) ? snapshot.messages : [];
+  const blocked = Boolean(await isUserBlocked(senderKey));
+  let delivered = 0;
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    const isLast = i === messages.length - 1;
+    const copyReq = await copyMessage({
+      chat_id: forwardChatId,
+      from_chat_id: msg.chat_id,
+      message_id: msg.message_id,
+      ...threadParam,
+      ...(isLast ? { reply_markup: adminMessageKeyboard(senderKey, blocked) } : {}),
+    });
+    if (copyReq.ok) {
+      delivered += 1;
+      if (copyReq.result?.message_id && copyReq.result.message_id > 0) {
+        await rememberMessageMap(copyReq.result.message_id, senderKey);
+        if (isLast) await rememberKeyboardMessage(senderKey, forwardChatId, copyReq.result.message_id);
+      }
+    }
+  }
+
+  if (!delivered) {
+    await sendMarkdown(forwardChatId, '放行失败：原消息已被撤回或无法复制喵。', threadParam);
+    return { ok: false, reason: 'unavailable' };
+  }
+  return { ok: true, delivered };
+}
+
 export async function getMappedGuestId(adminMessage) {
   if (!adminMessage) return null;
 
@@ -318,7 +367,7 @@ export async function processGuestMessageBatch(messages, config = null) {
       await setUserBlocked(senderKey, true);
       await incrementStat('keyword-auto-blocked');
     }
-    await notifyKeywordBlocked(targetMsg, blockedResult, violation, config);
+    await notifyKeywordBlocked(targetMsg, blockedResult, violation, config, messages);
     if (config.notice_user) {
       const text = violation.count >= config.violation_limit
         ? '多次发送不能转达的内容，这里暂时不能继续留言了喵。'
